@@ -1,0 +1,30 @@
+[package]
+name = "farm-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Headless relay client for remote-farm hardware validation"
+
+[lib]
+name = "farm_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "farm-cli"
+path = "src/main.rs"
+
+[dependencies]
+device-farm-protocol = { workspace = true }
+device-farm-security = { workspace = true }
+
+# Async runtime + WebSocket client (same stack as the wall's relay viewer).
+tokio = { workspace = true }
+tokio-tungstenite = { workspace = true }
+futures-util = "0.3"
+# Installs the process-wide crypto provider `wss://` needs.
+rustls = { workspace = true }
+
+# Serialization for the WAN control plane.
+serde_json = "1"

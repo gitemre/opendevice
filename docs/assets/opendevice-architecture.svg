@@ -1,0 +1,234 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 572" width="1160" height="572" role="img" aria-labelledby="title desc">
+  <title id="title">OpenDevice — Network and Deployment Architecture</title>
+  <desc id="desc">Standardized monochrome network topology showing Local and LAN Client-Server architecture alongside Global Direct P2P mTLS QUIC and optional self-hosted Relay architecture.</desc>
+
+  <defs>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; }
+      .eyebrow { font-size: 12.5px; font-weight: 700; fill: #111827; letter-spacing: 0.9px; }
+      .subtitle-top { font-size: 12.5px; font-weight: 400; fill: #4B5563; }
+      .meta { font-size: 10.5px; font-weight: 500; fill: #6B7280; }
+      .zone-lbl { font-size: 9.5px; font-weight: 700; fill: #6B7280; letter-spacing: 0.8px; }
+      .node-lbl { font-size: 12px; font-weight: 600; fill: #111827; }
+      .node-sub { font-size: 9.5px; font-weight: 400; fill: #6B7280; }
+      .proto { font-size: 10.5px; font-weight: 600; fill: #111827; }
+      .proto-muted { font-size: 10px; font-weight: 500; fill: #4B5563; }
+      .detail { font-size: 9.5px; font-weight: 400; fill: #6B7280; }
+      .panel-title { font-size: 14px; font-weight: 700; fill: #374151; }
+      .panel-sub { font-size: 11px; font-weight: 400; fill: #6B7280; }
+      .legend-lbl { font-size: 10.5px; font-weight: 500; fill: #374151; }
+    </style>
+
+    <!-- Reusable Monochrome Hardware Icons (bold, textbook-crisp stroke language) -->
+    <!-- Desktop Workstation / Monitor Icon (centered at 0,0; bbox ~ -28..28, -22..22) -->
+    <g id="icon-monitor">
+      <rect x="-28" y="-22" width="56" height="36" rx="2.5" fill="#111827"/>
+      <rect x="-24" y="-18" width="48" height="27" rx="1" fill="#FFFFFF"/>
+      <circle cx="0" cy="-20" r="1" fill="#FFFFFF"/>
+      <rect x="-5.5" y="14" width="11" height="5" fill="#111827"/>
+      <path d="M -14 21 L -10 18.5 L 10 18.5 L 14 21 Z" fill="#111827"/>
+    </g>
+
+    <!-- Server Rack Icon (centered at 0,0; bbox ~ -19..19, -26..26) -->
+    <g id="icon-server">
+      <rect x="-19" y="-26" width="38" height="52" rx="4.5" fill="#FFFFFF" stroke="#111827" stroke-width="2.6"/>
+      <rect x="-13" y="-19" width="26" height="6" rx="1" fill="none" stroke="#111827" stroke-width="1.6"/>
+      <circle cx="9.5" cy="-16" r="1.2" fill="#111827"/>
+      <rect x="-13" y="-10" width="26" height="6" rx="1" fill="none" stroke="#111827" stroke-width="1.6"/>
+      <circle cx="9.5" cy="-7" r="1.2" fill="#111827"/>
+      <rect x="-13" y="-1" width="26" height="6" rx="1" fill="none" stroke="#111827" stroke-width="1.6"/>
+      <circle cx="9.5" cy="2" r="1.2" fill="#111827"/>
+      <circle cx="0" cy="16" r="3.5" fill="none" stroke="#111827" stroke-width="2"/>
+    </g>
+
+    <!-- Smartphone Icon (centered at 0,0; bbox ~ -12..12, -21..21) -->
+    <g id="icon-phone">
+      <rect x="-12" y="-21" width="24" height="42" rx="4" fill="#FFFFFF" stroke="#111827" stroke-width="2.4"/>
+      <line x1="-4" y1="-16.5" x2="4" y2="-16.5" stroke="#111827" stroke-width="1.6" stroke-linecap="round"/>
+      <line x1="-4.5" y1="16.5" x2="4.5" y2="16.5" stroke="#111827" stroke-width="1.6" stroke-linecap="round"/>
+    </g>
+
+    <!-- Compact Smartphone Icon (for WAN Host attachment; bbox ~ -9..9, -16..16) -->
+    <g id="icon-phone-sm">
+      <rect x="-9" y="-16" width="18" height="32" rx="3" fill="#FFFFFF" stroke="#111827" stroke-width="2.1"/>
+      <line x1="-3" y1="-12.5" x2="3" y2="-12.5" stroke="#111827" stroke-width="1.4" stroke-linecap="round"/>
+      <line x1="-3.5" y1="12.5" x2="3.5" y2="12.5" stroke="#111827" stroke-width="1.4" stroke-linecap="round"/>
+    </g>
+
+    <!-- Decentralized DHT Mesh Icon (centered at 0,0; bbox ~ -22..22, -17..17) -->
+    <g id="icon-dht">
+      <line x1="0" y1="-11" x2="-15" y2="11" stroke="#111827" stroke-width="2"/>
+      <line x1="0" y1="-11" x2="15" y2="11" stroke="#111827" stroke-width="2"/>
+      <line x1="-15" y1="11" x2="15" y2="11" stroke="#111827" stroke-width="2"/>
+      <circle cx="0" cy="-11" r="5.5" fill="#FFFFFF" stroke="#111827" stroke-width="2.2"/>
+      <circle cx="-15" cy="11" r="5.5" fill="#FFFFFF" stroke="#111827" stroke-width="2.2"/>
+      <circle cx="15" cy="11" r="5.5" fill="#FFFFFF" stroke="#111827" stroke-width="2.2"/>
+    </g>
+
+    <!-- Minimal Padlock Icon (12x14, centered at 0,0) -->
+    <g id="icon-lock">
+      <path d="M -3.5 -1 V -3.5 A 3.5 3.5 0 0 1 3.5 -3.5 V -1" fill="none" stroke="#111827" stroke-width="1.7" stroke-linecap="round"/>
+      <rect x="-5.5" y="-1" width="11" height="8" rx="1.6" fill="#111827"/>
+    </g>
+
+    <!-- Crisp Arrow Markers -->
+    <marker id="arr-solid-end" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#111827"/>
+    </marker>
+    <marker id="arr-solid-start" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 9 1.5 L 1 5 L 9 8.5 z" fill="#111827"/>
+    </marker>
+    <marker id="arr-muted-end" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 2 L 8.5 5 L 1 8 z" fill="#6B7280"/>
+    </marker>
+  </defs>
+
+  <!-- Crisp Paper Canvas -->
+  <rect x="0.5" y="0.5" width="1159" height="571" rx="8" fill="#FFFFFF" stroke="#E5E7EB"/>
+
+  <!-- ISO/IEC/IEEE 42010 Viewpoint Header -->
+  <text x="32" y="32" class="sans eyebrow">OPENDEVICE</text>
+  <text x="128" y="32" class="sans subtitle-top">·  Deployment &amp; Network Topology</text>
+  <text x="1128" y="32" text-anchor="end" class="mono meta">ISO/IEC 42010 Viewpoint  ·  UML 2.5 / C4 Notation</text>
+  <line x1="32" y1="50" x2="1128" y2="50" stroke="#E5E7EB" stroke-width="1"/>
+
+  <!-- Center Panel Divider -->
+  <line x1="556" y1="72" x2="556" y2="486" stroke="#E5E7EB" stroke-width="1"/>
+
+  <!-- ===================================================================== -->
+  <!-- LEFT PANEL: 1. LOCAL & LAN ARCHITECTURE (CLIENT-SERVER STAR)          -->
+  <!-- ===================================================================== -->
+
+  <!-- Localhost Trust Boundary (127.0.0.1) -->
+  <rect x="42" y="132" width="262" height="252" rx="10" fill="#FAFAFA" stroke="#9CA3AF" stroke-width="1.2" stroke-dasharray="4 4"/>
+  <text x="56" y="152" class="mono zone-lbl">LOCALHOST · 127.0.0.1</text>
+  <text x="56" y="370" class="sans detail">Isolated by default · Local token (0600)</text>
+
+  <!-- iOS Device -->
+  <use href="#icon-phone" x="80" y="196"/>
+  <text x="80" y="232" text-anchor="middle" class="sans node-lbl">iOS</text>
+  <text x="80" y="244" text-anchor="middle" class="mono node-sub">usbmuxd</text>
+
+  <!-- Android Device -->
+  <use href="#icon-phone" x="80" y="294"/>
+  <text x="80" y="330" text-anchor="middle" class="sans node-lbl">Android</text>
+  <text x="80" y="342" text-anchor="middle" class="mono node-sub">ADB</text>
+
+  <!-- USB Orthogonal Bus to Host (bidirectional media + HID control) -->
+  <path d="M 99 196 H 130 V 252 H 196" fill="none" stroke="#111827" stroke-width="2" marker-start="url(#arr-solid-start)" marker-end="url(#arr-solid-end)"/>
+  <path d="M 99 294 H 130 V 252" fill="none" stroke="#111827" stroke-width="2" marker-start="url(#arr-solid-start)"/>
+  <text x="163" y="243" text-anchor="middle" class="mono proto">«USB»</text>
+
+  <!-- Central Host Node -->
+  <use href="#icon-monitor" x="234" y="252"/>
+  <text x="234" y="291" text-anchor="middle" class="sans node-lbl">Host</text>
+  <text x="234" y="305" text-anchor="middle" class="mono node-sub">agent · server · wall</text>
+
+  <!-- Opt-in LAN Discovery Path (UDP :47810) -->
+  <path d="M 234 222 V 92 H 446 V 102" fill="none" stroke="#6B7280" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arr-muted-end)"/>
+  <rect x="264" y="79" width="166" height="24" rx="4" fill="#FFFFFF"/>
+  <text x="347" y="89" text-anchor="middle" class="mono proto-muted">«UDP :47810»</text>
+  <text x="347" y="101" text-anchor="middle" class="sans detail">HMAC Discovery · Opt-in</text>
+
+  <!-- Radial Star Links from Host to LAN Clients -->
+  <!-- Top-Right Link -->
+  <line x1="274" y1="232" x2="408" y2="148" stroke="#111827" stroke-width="2" marker-start="url(#arr-solid-start)" marker-end="url(#arr-solid-end)"/>
+  <!-- Mid-Right Primary Link -->
+  <line x1="276" y1="252" x2="438" y2="252" stroke="#111827" stroke-width="2" marker-start="url(#arr-solid-start)" marker-end="url(#arr-solid-end)"/>
+  <rect x="322" y="239" width="84" height="26" rx="4" fill="#FFFFFF"/>
+  <text x="364" y="250" text-anchor="middle" class="mono proto">«WS :8080»</text>
+  <text x="364" y="263" text-anchor="middle" class="sans detail">60 fps + Input</text>
+  <!-- Bottom-Right Link -->
+  <line x1="274" y1="272" x2="408" y2="356" stroke="#111827" stroke-width="2" marker-start="url(#arr-solid-start)" marker-end="url(#arr-solid-end)"/>
+
+  <!-- 3 LAN Client Monitors -->
+  <use href="#icon-monitor" x="446" y="132"/>
+  <text x="446" y="170" text-anchor="middle" class="sans node-lbl">Client</text>
+
+  <use href="#icon-monitor" x="478" y="252"/>
+  <text x="478" y="290" text-anchor="middle" class="sans node-lbl">Client</text>
+
+  <use href="#icon-monitor" x="446" y="372"/>
+  <text x="446" y="410" text-anchor="middle" class="sans node-lbl">Client</text>
+
+  <!-- Left Panel Title -->
+  <text x="288" y="456" text-anchor="middle" class="sans panel-title">Local &amp; LAN Architecture (Client–Server)</text>
+  <text x="288" y="475" text-anchor="middle" class="sans panel-sub">Private localhost by default · Opt-in multi-viewer star on office LAN</text>
+
+  <!-- ===================================================================== -->
+  <!-- RIGHT PANEL: 2. GLOBAL P2P & OPTIONAL RELAY ARCHITECTURE              -->
+  <!-- ===================================================================== -->
+
+  <!-- Vertical NAT / Firewall Trust Boundaries -->
+  <line x1="714" y1="108" x2="714" y2="416" stroke="#9CA3AF" stroke-width="1.2" stroke-dasharray="3 4"/>
+  <text x="714" y="96" text-anchor="middle" class="mono zone-lbl">NAT / FW</text>
+
+  <line x1="1002" y1="108" x2="1002" y2="416" stroke="#9CA3AF" stroke-width="1.2" stroke-dasharray="3 4"/>
+  <text x="1002" y="96" text-anchor="middle" class="mono zone-lbl">NAT / FW</text>
+
+  <!-- WAN Host Node + USB Phone -->
+  <use href="#icon-phone-sm" x="584" y="252"/>
+  <text x="584" y="282" text-anchor="middle" class="mono node-sub">USB</text>
+  <line x1="596" y1="252" x2="616" y2="252" stroke="#111827" stroke-width="2"/>
+
+  <use href="#icon-monitor" x="648" y="252"/>
+  <text x="648" y="291" text-anchor="middle" class="sans node-lbl">Host</text>
+
+  <!-- WAN Remote Peer Node -->
+  <use href="#icon-monitor" x="1068" y="252"/>
+  <text x="1068" y="291" text-anchor="middle" class="sans node-lbl">Remote Peer</text>
+  <text x="1068" y="305" text-anchor="middle" class="mono node-sub">farm-wall / cli</text>
+
+  <!-- TOP PATH: Zero-Server Signaling & NAT Traversal (Mainline DHT / STUN) -->
+  <text x="858" y="92" text-anchor="middle" class="sans node-lbl">Mainline DHT · STUN</text>
+  <text x="858" y="106" text-anchor="middle" class="sans detail">9-digit code (5m) · UDP hole-punch</text>
+
+  <line x1="684" y1="228" x2="824" y2="144" stroke="#6B7280" stroke-width="1.6" stroke-dasharray="5 4"/>
+  <line x1="1032" y1="228" x2="892" y2="144" stroke="#6B7280" stroke-width="1.6" stroke-dasharray="5 4"/>
+
+  <use href="#icon-dht" x="858" y="140"/>
+
+  <!-- MIDDLE PATH: Primary Direct P2P Tunnel (mTLS QUIC) -->
+  <line x1="688" y1="252" x2="1028" y2="252" stroke="#111827" stroke-width="2.4" marker-start="url(#arr-solid-start)" marker-end="url(#arr-solid-end)"/>
+
+  <rect x="784" y="236" width="148" height="32" rx="16" fill="#FFFFFF" stroke="#111827" stroke-width="1.5"/>
+  <use href="#icon-lock" x="803" y="251"/>
+  <text x="866" y="256" text-anchor="middle" class="mono proto">«QUIC / mTLS»</text>
+
+  <text x="858" y="285" text-anchor="middle" class="sans proto-muted">Direct P2P · TLS 1.3 · 60 fps + Input</text>
+  <text x="858" y="299" text-anchor="middle" class="sans detail">Host Accept / Reject (XXX-XXX) · No InstallApp</text>
+
+  <!-- BOTTOM PATH: Optional Self-Hosted Relay Fallback (farm-relay) -->
+  <line x1="684" y1="274" x2="828" y2="368" stroke="#6B7280" stroke-width="1.6" stroke-dasharray="5 4"/>
+  <line x1="1032" y1="274" x2="888" y2="368" stroke="#6B7280" stroke-width="1.6" stroke-dasharray="5 4"/>
+
+  <use href="#icon-server" x="858" y="368"/>
+  <text x="858" y="410" text-anchor="middle" class="sans node-lbl">farm-relay <tspan class="node-sub" font-weight="400">(Optional)</tspan></text>
+  <text x="858" y="424" text-anchor="middle" class="mono detail">«WSS · E2EE» · UDP-blocked fallback</text>
+
+  <!-- Right Panel Title -->
+  <text x="858" y="456" text-anchor="middle" class="sans panel-title">Global P2P &amp; Relay Architecture</text>
+  <text x="858" y="475" text-anchor="middle" class="sans panel-sub">Zero-server mTLS QUIC by default · Optional zero-knowledge relay</text>
+
+  <!-- ===================================================================== -->
+  <!-- STANDARD LEGEND / KEY BAR (ISO/IEC 42010 & C4 REQUIREMENT)            -->
+  <!-- ===================================================================== -->
+  <line x1="32" y1="504" x2="1128" y2="504" stroke="#E5E7EB" stroke-width="1"/>
+
+  <!-- Legend 1: Primary Data Plane -->
+  <line x1="48" y1="538" x2="86" y2="538" stroke="#111827" stroke-width="2.2" marker-start="url(#arr-solid-start)" marker-end="url(#arr-solid-end)"/>
+  <text x="98" y="542" class="sans legend-lbl">Media &amp; Control Data Plane</text>
+
+  <!-- Legend 2: Signaling / Optional -->
+  <line x1="312" y1="538" x2="350" y2="538" stroke="#6B7280" stroke-width="1.6" stroke-dasharray="5 4"/>
+  <text x="362" y="542" class="sans legend-lbl">Discovery, Signaling &amp; Optional Relay</text>
+
+  <!-- Legend 3: Trust / NAT Boundary -->
+  <rect x="644" y="529" width="22" height="18" rx="3" fill="#FAFAFA" stroke="#9CA3AF" stroke-width="1.2" stroke-dasharray="3 3"/>
+  <text x="676" y="542" class="sans legend-lbl">Trust / NAT Boundary</text>
+
+  <!-- Legend 4: Protocol Stereotype -->
+  <text x="862" y="542" class="mono proto">«protocol»</text>
+  <text x="936" y="542" class="sans legend-lbl">Protocol Stereotype (UML 2.5)</text>
+</svg>

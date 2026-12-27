@@ -1,0 +1,3 @@
+# Exclude deployment and packaging files from GitHub Linguist language statistics
+deploy/** linguist-detectable=false
+packaging/** linguist-detectable=false

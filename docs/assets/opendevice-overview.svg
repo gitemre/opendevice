@@ -1,0 +1,291 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 540" width="1160" height="540" role="img" aria-labelledby="title desc">
+  <title id="title">OpenDevice — Share Real iPhones and Androids Anywhere</title>
+  <desc id="desc">Visual overview showing real iOS and Android phones plugged into your computer over USB, shared directly to teammates on the same Wi-Fi or to remote teammates anywhere using a 9-digit code without sharing your desktop.</desc>
+
+  <defs>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; }
+      .eyebrow { font-size: 11.5px; font-weight: 700; fill: #2563EB; letter-spacing: 1.1px; }
+      .headline { font-size: 20px; font-weight: 700; fill: #111827; letter-spacing: -0.3px; }
+      .zone-pill { font-size: 11px; font-weight: 600; fill: #374151; }
+      .zone-tag { font-size: 10.5px; font-weight: 600; fill: #64748B; }
+      .hero-lbl { font-size: 12.5px; font-weight: 700; fill: #111827; }
+      .node-lbl { font-size: 11.5px; font-weight: 600; fill: #334155; }
+      .ctrl-ios { font-size: 10.5px; font-weight: 600; fill: #2563EB; }
+      .ctrl-and { font-size: 10.5px; font-weight: 600; fill: #0D9488; }
+      .step-lbl { font-size: 10px; font-weight: 600; fill: #64748B; }
+      .code-txt { font-size: 14px; font-weight: 700; fill: #111827; letter-spacing: 1.4px; }
+      .btn-accept { font-size: 10.5px; font-weight: 700; fill: #FFFFFF; }
+      .btn-reject { font-size: 10.5px; font-weight: 600; fill: #475569; }
+      .badge-lbl { font-size: 10px; font-weight: 600; fill: #111827; }
+      .panel-title { font-size: 14.5px; font-weight: 700; fill: #111827; }
+      .panel-sub { font-size: 12px; font-weight: 400; fill: #475569; }
+      .footer { font-size: 11.5px; font-weight: 500; fill: #64748B; }
+    </style>
+
+    <!-- Crisp Arrow Markers -->
+    <marker id="arr-end" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#111827"/>
+    </marker>
+    <marker id="arr-start" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 9 1.5 L 1 5 L 9 8.5 z" fill="#111827"/>
+    </marker>
+
+    <!-- Crisp Blue iPhone App UI (normalized -11..11, -18..18) -->
+    <g id="ui-ios">
+      <rect x="-11" y="-18" width="22" height="36" rx="2.2" fill="#EFF6FF"/>
+      <rect x="-9" y="-15.5" width="18" height="7" rx="1.6" fill="#2563EB"/>
+      <rect x="-9" y="-6.5" width="18" height="11" rx="1.6" fill="#BFDBFE"/>
+      <rect x="-6.5" y="-4" width="10" height="2.2" rx="0.9" fill="#60A5FA"/>
+      <rect x="-6.5" y="0" width="13" height="2" rx="0.9" fill="#93C5FD"/>
+      <rect x="-9" y="7" width="18" height="7" rx="2.2" fill="#2563EB"/>
+      <circle cx="0" cy="10.5" r="1.7" fill="#FFFFFF"/>
+    </g>
+
+    <!-- Crisp Teal Android App UI (normalized -11..11, -18..18) -->
+    <g id="ui-android">
+      <rect x="-11" y="-18" width="22" height="36" rx="2.2" fill="#F0FDF4"/>
+      <rect x="-9" y="-15.5" width="18" height="7" rx="1.6" fill="#0D9488"/>
+      <rect x="-9" y="-6.5" width="18" height="11" rx="1.6" fill="#CCFBF1"/>
+      <rect x="-6.5" y="-4" width="11" height="2.2" rx="0.9" fill="#2DD4BF"/>
+      <rect x="-6.5" y="0" width="13" height="2" rx="0.9" fill="#5EEAD4"/>
+      <rect x="-9" y="7" width="18" height="7" rx="2.2" fill="#0D9488"/>
+      <circle cx="0" cy="10.5" r="1.7" fill="#FFFFFF"/>
+    </g>
+
+    <!-- Crisp Pointer Cursor -->
+    <g id="cursor">
+      <path d="M 0 0 L 0 12.5 L 3.4 9.6 L 5.9 14.2 L 7.8 13.1 L 5.3 8.5 L 9.2 8.3 Z" fill="#111827" stroke="#FFFFFF" stroke-width="1.1" stroke-linejoin="round"/>
+    </g>
+
+    <!-- HERO Physical iPhone (38x68; unmistakable focal point!) -->
+    <g id="hero-iphone">
+      <rect x="-19" y="-34" width="38" height="68" rx="7.5" fill="#111827"/>
+      <rect x="-16" y="-31" width="32" height="62" rx="5" fill="#FFFFFF"/>
+      <rect x="-5.5" y="-28.5" width="11" height="2.6" rx="1.3" fill="#111827"/>
+      <use href="#ui-ios" x="0" y="1" transform="scale(1.26)"/>
+      <rect x="-6" y="26.5" width="12" height="2" rx="1" fill="#94A3B8"/>
+    </g>
+
+    <!-- HERO Physical Android (38x68) -->
+    <g id="hero-android">
+      <rect x="-19" y="-34" width="38" height="68" rx="6.5" fill="#111827"/>
+      <rect x="-16" y="-31" width="32" height="62" rx="4.2" fill="#FFFFFF"/>
+      <circle cx="0" cy="-27" r="1.6" fill="#111827"/>
+      <use href="#ui-android" x="0" y="1" transform="scale(1.26)"/>
+      <rect x="-6" y="26.5" width="12" height="2" rx="1" fill="#94A3B8"/>
+    </g>
+
+    <!-- Sleek Laptop Base Shell (bezel -39..39, -27..24; base lip -46..46, 24..29) -->
+    <g id="laptop-shell">
+      <rect x="-39" y="-27" width="78" height="51" rx="4.5" fill="#111827"/>
+      <rect x="-35.5" y="-23.5" width="71" height="44" rx="2" fill="#FFFFFF"/>
+      <path d="M -46 24 H 46 L 43 28.5 H -43 Z" fill="#111827"/>
+      <rect x="-8" y="24" width="16" height="1.8" rx="0.9" fill="#64748B"/>
+    </g>
+
+    <!-- Host Laptop (Dual Phone USB Hub — clearly shows BOTH docked phones, NOT a desktop) -->
+    <g id="laptop-host-dual">
+      <use href="#laptop-shell"/>
+      <!-- Subtle soft screen backdrop -->
+      <rect x="-35.5" y="-23.5" width="71" height="44" rx="2" fill="#F8FAFC"/>
+      <!-- Mirrored iPhone (left) -->
+      <rect x="-25.5" y="-18" width="21" height="34" rx="3.5" fill="#111827"/>
+      <use href="#ui-ios" transform="translate(-15, -1) scale(0.79)"/>
+      <!-- Mirrored Android (right) -->
+      <rect x="4.5" y="-18" width="21" height="34" rx="3.5" fill="#111827"/>
+      <use href="#ui-android" transform="translate(15, -1) scale(0.79)"/>
+    </g>
+
+    <!-- Host Laptop (Single Phone Bridge — WAN side) -->
+    <g id="laptop-host-single">
+      <use href="#laptop-shell"/>
+      <rect x="-35.5" y="-23.5" width="71" height="44" rx="2" fill="#F8FAFC"/>
+      <rect x="-12" y="-19.5" width="24" height="38" rx="4" fill="#111827"/>
+      <use href="#ui-ios" transform="translate(0, -0.5) scale(0.92)"/>
+    </g>
+
+    <!-- Teammate Laptop Controlling iPhone (HUGE mirrored phone, zero desktop chrome!) -->
+    <g id="laptop-control-ios">
+      <use href="#laptop-shell"/>
+      <rect x="-35.5" y="-23.5" width="71" height="44" rx="2" fill="#F8FAFC"/>
+      <!-- Large centered iPhone filling the viewport -->
+      <rect x="-13.5" y="-21" width="27" height="41" rx="4.5" fill="#111827"/>
+      <use href="#ui-ios" x="0" y="-0.5" transform="scale(1.0)"/>
+      <!-- Live green indicator dot top-right of screen -->
+      <circle cx="29" cy="-17" r="2.4" fill="#16A34A"/>
+      <!-- Mouse cursor tapping the phone button -->
+      <use href="#cursor" x="5" y="7"/>
+    </g>
+
+    <!-- Teammate Laptop Controlling Android (HUGE mirrored Android, zero desktop chrome!) -->
+    <g id="laptop-control-android">
+      <use href="#laptop-shell"/>
+      <rect x="-35.5" y="-23.5" width="71" height="44" rx="2" fill="#F8FAFC"/>
+      <rect x="-13.5" y="-21" width="27" height="41" rx="4.5" fill="#111827"/>
+      <use href="#ui-android" x="0" y="-0.5" transform="scale(1.0)"/>
+      <circle cx="29" cy="-17" r="2.4" fill="#16A34A"/>
+      <use href="#cursor" x="5" y="7"/>
+    </g>
+
+    <!-- Clean Wi-Fi Arcs Icon -->
+    <g id="icon-wifi">
+      <path d="M -10 -3 A 14 14 0 0 1 10 -3" fill="none" stroke="#2563EB" stroke-width="2" stroke-linecap="round"/>
+      <path d="M -6.5 1 A 9.2 9.2 0 0 1 6.5 1" fill="none" stroke="#2563EB" stroke-width="2" stroke-linecap="round"/>
+      <circle cx="0" cy="5.5" r="1.8" fill="#2563EB"/>
+    </g>
+
+    <!-- Minimal Globe Icon -->
+    <g id="icon-globe">
+      <circle cx="0" cy="0" r="13" fill="#FFFFFF" stroke="#475569" stroke-width="1.6"/>
+      <ellipse cx="0" cy="0" rx="6" ry="13" fill="none" stroke="#475569" stroke-width="1.3"/>
+      <line x1="-13" y1="0" x2="13" y2="0" stroke="#475569" stroke-width="1.3"/>
+      <path d="M -10.8 -6.8 Q 0 -3.8 10.8 -6.8" fill="none" stroke="#475569" stroke-width="1.2"/>
+      <path d="M -10.8 6.8 Q 0 3.8 10.8 6.8" fill="none" stroke="#475569" stroke-width="1.2"/>
+    </g>
+
+    <!-- Tiny Padlock Icon -->
+    <g id="icon-lock">
+      <path d="M -3 -1 V -3.2 A 3 3 0 0 1 3 -3.2 V -1" fill="none" stroke="#111827" stroke-width="1.5" stroke-linecap="round"/>
+      <rect x="-4.5" y="-1" width="9" height="6.8" rx="1.4" fill="#111827"/>
+    </g>
+  </defs>
+
+  <!-- Crisp White Card Canvas -->
+  <rect x="0.5" y="0.5" width="1159" height="539" rx="10" fill="#FFFFFF" stroke="#E5E7EB"/>
+
+  <!-- Top Phone-First Headline -->
+  <text x="36" y="34" class="sans eyebrow">OPENDEVICE</text>
+  <text x="36" y="60" class="sans headline">Plug in real iPhones &amp; Androids. Control &amp; share them anywhere.</text>
+
+  <!-- Subtle Center Panel Divider -->
+  <line x1="560" y1="92" x2="560" y2="474" stroke="#E5E7EB" stroke-width="1"/>
+
+  <!-- ===================================================================== -->
+  <!-- LEFT PANEL: SAME NETWORK (OFFICE / HOME WI-FI)                        -->
+  <!-- ===================================================================== -->
+
+  <rect x="36" y="102" width="500" height="306" rx="16" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.4" stroke-dasharray="5 4"/>
+
+  <!-- Top Center Pill: Same Wi-Fi -->
+  <rect x="226" y="88" width="120" height="28" rx="14" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <use href="#icon-wifi" x="247" y="101" transform="scale(0.85)" transform-origin="247 101"/>
+  <text x="296" y="106" text-anchor="middle" class="sans zone-pill">Same Wi-Fi</text>
+
+  <!-- HERO Real Phones (Tall & Prominent!) -->
+  <use href="#hero-iphone" x="82" y="188"/>
+  <text x="82" y="238" text-anchor="middle" class="sans hero-lbl">iPhone</text>
+
+  <use href="#hero-android" x="82" y="310"/>
+  <text x="82" y="360" text-anchor="middle" class="sans hero-lbl">Android</text>
+
+  <!-- USB Cable to Host Laptop -->
+  <path d="M 106 188 H 133 V 249 H 170" fill="none" stroke="#111827" stroke-width="2" marker-end="url(#arr-end)"/>
+  <path d="M 106 310 H 133 V 249" fill="none" stroke="#111827" stroke-width="2"/>
+  <rect x="137" y="229" width="28" height="15" rx="4" fill="#F8FAFC"/>
+  <text x="151" y="240" text-anchor="middle" class="sans step-lbl">USB</text>
+
+  <!-- Host Laptop (Dual Phone USB Hub) -->
+  <use href="#laptop-host-dual" x="224" y="249"/>
+  <text x="224" y="297" text-anchor="middle" class="sans node-lbl">Your Computer</text>
+
+  <!-- 1-Click Share Toggle Pill -->
+  <rect x="163" y="309" width="122" height="24" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+  <rect x="170" y="315" width="22" height="12" rx="6" fill="#16A34A"/>
+  <circle cx="186" cy="321" r="4.2" fill="#FFFFFF"/>
+  <text x="237" y="325" text-anchor="middle" class="sans badge-lbl">Share on LAN</text>
+
+  <!-- Forked Wi-Fi Links to Teammates -->
+  <line x1="274" y1="249" x2="318" y2="249" stroke="#111827" stroke-width="2"/>
+  <path d="M 354 239 L 404 184" fill="none" stroke="#111827" stroke-width="2" marker-end="url(#arr-end)"/>
+  <path d="M 354 259 L 404 316" fill="none" stroke="#111827" stroke-width="2" marker-end="url(#arr-end)"/>
+
+  <circle cx="336" cy="249" r="18" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
+  <use href="#icon-wifi" x="336" y="248"/>
+
+  <!-- Teammate 1 (Controls iPhone) -->
+  <use href="#laptop-control-ios" x="458" y="180"/>
+  <text x="458" y="226" text-anchor="middle" class="sans node-lbl">Teammate</text>
+  <text x="458" y="241" text-anchor="middle" class="sans ctrl-ios">Controls iPhone</text>
+
+  <!-- Teammate 2 (Controls Android) -->
+  <use href="#laptop-control-android" x="458" y="320"/>
+  <text x="458" y="366" text-anchor="middle" class="sans node-lbl">Teammate</text>
+  <text x="458" y="381" text-anchor="middle" class="sans ctrl-and">Controls Android</text>
+
+  <!-- Left Panel Title & 1-line Subtitle -->
+  <text x="286" y="442" text-anchor="middle" class="sans panel-title">Same Network (Office / Home)</text>
+  <text x="286" y="462" text-anchor="middle" class="sans panel-sub">Teammates on your Wi-Fi test on your desk phones simultaneously.</text>
+
+  <!-- ===================================================================== -->
+  <!-- RIGHT PANEL: DIFFERENT NETWORKS (ANYWHERE IN THE WORLD)               -->
+  <!-- ===================================================================== -->
+
+  <!-- Left Network Zone (Your Desk) -->
+  <rect x="576" y="114" width="210" height="294" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.4" stroke-dasharray="5 4"/>
+  <text x="681" y="138" text-anchor="middle" class="sans zone-tag">Your Network</text>
+
+  <!-- HERO Real Phone (Tall & Prominent!) -->
+  <use href="#hero-iphone" x="620" y="249"/>
+  <text x="620" y="302" text-anchor="middle" class="sans hero-lbl">Your Phone</text>
+
+  <!-- Short USB Cable -->
+  <line x1="643" y1="249" x2="672" y2="249" stroke="#111827" stroke-width="2" marker-end="url(#arr-end)"/>
+  <text x="657" y="240" text-anchor="middle" class="sans step-lbl">USB</text>
+
+  <!-- Your Computer (USB Bridge Laptop) -->
+  <use href="#laptop-host-single" x="727" y="249"/>
+  <text x="727" y="302" text-anchor="middle" class="sans node-lbl">Your Computer</text>
+
+  <!-- Right Network Zone (Remote Teammate) -->
+  <rect x="978" y="114" width="146" height="294" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.4" stroke-dasharray="5 4"/>
+  <text x="1051" y="138" text-anchor="middle" class="sans zone-tag">Remote Network</text>
+
+  <!-- Remote Teammate Laptop Controlling Your Phone -->
+  <use href="#laptop-control-ios" x="1051" y="249"/>
+  <text x="1051" y="297" text-anchor="middle" class="sans node-lbl">Remote Teammate</text>
+  <text x="1051" y="313" text-anchor="middle" class="sans ctrl-ios">Controls your phone</text>
+
+  <!-- Center Gap (X = 880): Globe + Code + Phone-Only Direct Bridge + Approve -->
+  <use href="#icon-globe" x="880" y="116"/>
+  <text x="880" y="143" text-anchor="middle" class="sans step-lbl">Anywhere</text>
+
+  <!-- Step 1: 9-Digit Code -->
+  <text x="880" y="170" text-anchor="middle" class="sans step-lbl">1. Send one-time code</text>
+  <rect x="810" y="178" width="140" height="32" rx="8" fill="#FFFFFF" stroke="#111827" stroke-width="1.5"/>
+  <text x="880" y="199" text-anchor="middle" class="mono code-txt">482 917 305</text>
+
+  <!-- Direct Phone-Only Bridge -->
+  <line x1="779" y1="249" x2="996" y2="249" stroke="#111827" stroke-width="2.2" marker-start="url(#arr-start)" marker-end="url(#arr-end)"/>
+  <rect x="829" y="236" width="102" height="26" rx="13" fill="#FFFFFF" stroke="#111827" stroke-width="1.3"/>
+  <use href="#icon-lock" x="845" y="248"/>
+  <text x="890" y="253" text-anchor="middle" class="sans badge-lbl">Phone only</text>
+
+  <!-- Step 2: Host Approval -->
+  <text x="880" y="292" text-anchor="middle" class="sans step-lbl">2. You approve</text>
+  <rect x="810" y="300" width="66" height="26" rx="6" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="843" y="317" text-anchor="middle" class="sans btn-reject">Reject</text>
+  <rect x="882" y="300" width="68" height="26" rx="6" fill="#16A34A"/>
+  <text x="916" y="317" text-anchor="middle" class="sans btn-accept">✓ Accept</text>
+
+  <text x="880" y="347" text-anchor="middle" class="sans step-lbl">Your desktop stays private</text>
+
+  <!-- Right Panel Title & 1-line Subtitle -->
+  <text x="852" y="442" text-anchor="middle" class="sans panel-title">Different Networks (Anywhere)</text>
+  <text x="852" y="462" text-anchor="middle" class="sans panel-sub">Share one phone across the world — never your computer screen.</text>
+
+  <!-- ===================================================================== -->
+  <!-- CLEAN MINIMAL BOTTOM STRIP                                            -->
+  <!-- ===================================================================== -->
+  <line x1="36" y1="490" x2="1124" y2="490" stroke="#E5E7EB" stroke-width="1"/>
+  <text x="580" y="517" text-anchor="middle" class="sans footer">
+    <tspan>No accounts</tspan>
+    <tspan dx="16" fill="#CBD5E1">·</tspan>
+    <tspan dx="16">No cloud subscriptions</tspan>
+    <tspan dx="16" fill="#CBD5E1">·</tspan>
+    <tspan dx="16">macOS, Windows &amp; Linux</tspan>
+    <tspan dx="16" fill="#CBD5E1">·</tspan>
+    <tspan dx="16">Open Source (MIT)</tspan>
+  </text>
+</svg>

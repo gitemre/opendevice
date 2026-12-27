@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="OpenDevice App Icon">
+  <defs>
+    <linearGradient id="bg-obsidian" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#262222"/>
+      <stop offset="100%" stop-color="#141212"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Full-bleed squircle (Windows .ico / Linux .png / web mark) -->
+  <rect x="32" y="32" width="960" height="960" rx="212" fill="url(#bg-obsidian)"/>
+  <rect x="37" y="37" width="950" height="950" rx="207" fill="none" stroke="#383333" stroke-width="8"/>
+
+  <!-- Left phone (Host — warm architectural stone #7C7676) -->
+  <path d="M 176 244 H 454 V 780 H 176 Z M 234 302 V 722 H 396 V 302 Z" fill="#7C7676" fill-rule="evenodd"/>
+  <rect x="234" y="474" width="162" height="248" fill="#3A3636"/>
+
+  <!-- Center Direct P2P Bridge (crisp emerald #22C55E) -->
+  <rect x="454" y="483" width="116" height="58" fill="#22C55E"/>
+
+  <!-- Right phone (Mirrored Remote — warm off-white #F1ECEC) -->
+  <path d="M 570 244 H 848 V 780 H 570 Z M 628 302 V 722 H 790 V 302 Z" fill="#F1ECEC" fill-rule="evenodd"/>
+  <rect x="628" y="474" width="162" height="248" fill="#524D4D"/>
+</svg>

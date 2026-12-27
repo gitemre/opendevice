@@ -1,0 +1,54 @@
+# cargo-audit configuration (used by the `audit` job in .github/workflows/ci.yml).
+#
+# Every ignored advisory was reviewed on 2026-12-17 against the RustSec DB and
+# the resolved dependency graph. Re-check this file whenever `idevice`,
+# `rustls-rustcrypto` or `p256` is upgraded.
+
+[advisories]
+ignore = [
+    # rsa 0.9.10 (Marvin attack, medium). rsa is only pulled in transitively by
+    # idevice -> rustls-rustcrypto 0.0.2-alpha. The fix is rsa >= 0.10, which
+    # rustls-rustcrypto does not use; no 0.9.x release is patched. The RSA
+    # private-key path is limited to the TLS client auth handshake with a
+    # paired Apple device over local USB. Must wait for an idevice provider
+    # update.
+    "RUSTSEC-2023-0071",
+
+    # rustls-webpki 0.102.8 is pinned by rustls-rustcrypto (idevice); every
+    # fix below landed only in the 0.103 line, which rustls-rustcrypto does
+    # not accept yet. idevice's verifier trusts a single pairing-file root
+    # certificate (USB-local peer) and enables no CRL checking, so the CRL
+    # advisories (RUSTSEC-2026-0049, RUSTSEC-2026-0104) and the distrusted
+    # intermediate advisory (RUSTSEC-2026-0382) are not reachable in this
+    # configuration; the name-constraint issues (RUSTSEC-2026-0098,
+    # RUSTSEC-2026-0099) additionally require CA misissuance.
+    "RUSTSEC-2026-0049",
+    "RUSTSEC-2026-0098",
+    "RUSTSEC-2026-0099",
+    "RUSTSEC-2026-0104",
+    "RUSTSEC-2026-0382",
+
+    # crypto-bigint 0.5.5 (timing variability). Pulled in by p256 0.13 /
+    # elliptic-curve 0.13 (our ECDH key agreement) and by rustls-rustcrypto.
+    # Patched only in crypto-bigint >= 0.7.6, which requires the
+    # elliptic-curve/p256 0.14 ecosystem; there is no fix in the 0.5 line.
+    # Track the upstream p256/elliptic-curve upgrade.
+    "RUSTSEC-2026-0387",
+
+    # curve25519-dalek 4.1.3 (AVX-512 backend arithmetic bug). For 4.0.0-4.1.3
+    # the affected backend is only selected on nightly with avx512ifma and
+    # avx512vl enabled; CI and release builds use stable Rust, where the
+    # backend is not compiled (the advisory's documented workaround). x25519
+    # x-only multiplication is unaffected.
+    "RUSTSEC-2026-0620",
+
+    # paste is unmaintained (warning only). It is a proc-macro used solely by
+    # rustls-rustcrypto; there is no patched release and no replacement we can
+    # make from this repo.
+    "RUSTSEC-2024-0436",
+
+    # chrono is unmaintained (warning only). Used for timestamps in
+    # farm-server and by idevice; no patched release exists. Replacing it is a
+    # product change, not a CI hardening change.
+    "RUSTSEC-2026-0543",
+]

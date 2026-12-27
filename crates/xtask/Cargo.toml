@@ -1,0 +1,23 @@
+[package]
+name = "xtask"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Host-side build/run tasks for device-farm (replaces the host scripts)"
+
+[[bin]]
+name = "xtask"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+plist.workspace = true
+serde_json = "1"
+sha1 = "0.10"
+tempfile = "3"
+ureq = { version = "2", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

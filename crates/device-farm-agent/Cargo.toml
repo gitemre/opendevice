@@ -1,0 +1,71 @@
+[package]
+name = "device-farm-agent"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+device-farm-protocol = { workspace = true }
+device-farm-security = { workspace = true }
+device-log-util = { workspace = true }
+hex = { workspace = true }
+sha2 = { workspace = true }
+subtle = { workspace = true }
+
+# OS secret store for device private keys (file keystore fallback).
+keyring = { workspace = true }
+
+# Async runtime
+tokio = { workspace = true }
+
+# Web server & WebSocket
+axum = { workspace = true }
+futures-util = "0.3"
+rustls = { workspace = true }
+tokio-tungstenite = { workspace = true }
+
+# Admin CLI HTTP client (plain HTTP to the loopback admin API; no TLS needed).
+ureq = { version = "2", default-features = false }
+
+# Serialization
+serde = { workspace = true }
+serde_json = "1"
+plist = { workspace = true }
+
+# iOS device access
+idevice = { workspace = true }
+
+# iOS screen normalization (HEVC decode, H.264 encode)
+rusty_h265 = { workspace = true }
+openh264 = { workspace = true }
+openh264-sys2 = { workspace = true }
+
+# Legacy iOS runner: secret zeroization and MJPEG (JPEG) decoding
+zeroize = "1"
+jpeg-decoder = "0.3"
+flate2 = "1"
+
+# Error handling
+anyhow = { workspace = true }
+
+# Logging
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+# Random / UUID
+uuid = { workspace = true }
+
+# macOS hardware HEVC decode via VideoToolbox. Windows/Linux keep the
+# software decoder and never build these (target-specific table at the end
+# so the entries above stay cross-platform).
+[target.'cfg(target_os = "macos")'.dependencies]
+videotoolbox = { workspace = true }
+apple-cf = { workspace = true }
+
+[dev-dependencies]
+farm-relay = { path = "../farm-relay" }
+farm-server = { path = "../farm-server" }
+tokio = { workspace = true, features = ["test-util"] }
+webpki-roots = "0.26"

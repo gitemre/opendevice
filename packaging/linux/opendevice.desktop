@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=OpenDevice
+GenericName=Mobile Device Hub
+Comment=Control real iPhones and Androids at 60 fps and share them over LAN or Direct P2P
+Exec=/opt/opendevice/farm
+Icon=opendevice
+Terminal=false
+Categories=Development;Utility;
+Keywords=android;ios;mobile;device;mirror;scrcpy;p2p;
+StartupWMClass=OpenDevice

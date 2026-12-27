@@ -1,0 +1,127 @@
+[workspace]
+members = [
+    "crates/device-farm-protocol",
+    "crates/device-farm-security",
+    "crates/device-farm-p2p",
+    "crates/farm-server",
+    "crates/farm-relay",
+    "crates/device-farm-agent",
+    "crates/device-log-util",
+    "crates/device-agent-android",
+    "crates/farm-wall",
+    "crates/farm-app",
+    "crates/farm-cli",
+    "crates/dev-tools",
+    "crates/xtask",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+repository = "https://github.com/gitemre/opendevice"
+readme = "README.md"
+
+[workspace.dependencies]
+# Internal crates
+device-farm-protocol = { path = "crates/device-farm-protocol" }
+device-farm-security = { path = "crates/device-farm-security" }
+device-farm-p2p = { path = "crates/device-farm-p2p" }
+device-log-util = { path = "crates/device-log-util" }
+
+# Cryptography & encoding
+data-encoding = "2"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+p256 = { version = "0.13", features = ["ecdh", "arithmetic"] }
+sha2 = "0.10"
+hkdf = "0.12"
+hmac = "0.12"
+aes-gcm = "0.10"
+rand = "0.8"
+hex = "0.4"
+subtle = "2"
+zeroize = "1"
+# rustls provider for `wss://`: tokio-tungstenite enables rustls without a
+# provider feature, so the process installs one explicitly (`ring`).
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+rcgen = { version = "0.13", default-features = false, features = ["crypto", "ring"] }
+mainline = { version = "8.0.1", default-features = false, features = ["async"] }
+igd-next = { version = "0.18.0", default-features = false, features = ["aio_tokio"] }
+
+# Async runtime
+tokio = { version = "1", features = ["full"] }
+
+# Web server & WebSocket
+axum = { version = "0.8", features = ["ws"] }
+tower-http = { version = "0.6", features = ["cors", "trace"] }
+
+# Native UI (Rune) for the farm wall / console apps. Pre-release: pin a `dev`
+# rev and bump it deliberately.
+rune = { git = "https://github.com/anomalyco/rune", rev = "adbf9107d950adb48d37ef40153ec8e918a2b6fa" }
+
+# WebSocket client (device agent → farm server). rustls + webpki roots keeps
+# `wss://` usable without system OpenSSL.
+tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
+
+# Serialization
+serde = { version = "1", features = ["derive"] }
+bytes = "1"
+plist = "1"
+
+# OS secret store for device private keys (macOS Keychain, Windows Credential
+# Manager, Linux Secret Service; the file keystore stays as the fallback).
+keyring = { version = "3", features = [
+    "apple-native",
+    "windows-native",
+    "sync-secret-service",
+] }
+
+# iOS device access (pure Rust).
+# `rustcrypto` keeps the crypto stack pure Rust so Windows/Linux builds need no C toolchain.
+idevice = { version = "=0.1.68", default-features = false, features = [
+    "usbmuxd",
+    "core_device_proxy",
+    "tunnel_tcp_stack",
+    "rsd",
+    "xpc",
+    "core_device",
+    "display_stream",
+    "dvt",
+    "syslog_relay",
+    "screenshotr",
+    "installation_proxy",
+    "afc",
+    "rustcrypto",
+] }
+
+# iOS screen normalization: pure-Rust HEVC decode + OpenH264 H.264 encode.
+rusty_h265 = "1"
+openh264 = "0.9"
+# Raw encoder options (runtime bitrate updates) from the same sys crate that
+# `openh264` itself links against; keep the versions locked together.
+openh264-sys2 = "=0.9.10"
+
+# macOS hardware HEVC decode (VideoToolbox); only built on macOS.
+videotoolbox = { version = "0.23", default-features = false, features = ["decompression"] }
+apple-cf = "0.12"
+
+# Error handling
+anyhow = "1"
+
+# Logging & tracing
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Random / UUID
+uuid = { version = "1", features = ["v4"] }
+
+# Time
+chrono = { version = "0.4", features = ["serde"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

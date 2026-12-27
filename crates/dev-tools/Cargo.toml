@@ -1,0 +1,28 @@
+[package]
+name = "dev-tools"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Host-side iOS/Android development helpers (H.264 relays, latency probe driver)"
+
+[lib]
+name = "dev_tools"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ios-devicekit-stream"
+path = "src/bin/ios-devicekit-stream.rs"
+
+[[bin]]
+name = "ios-mjpeg"
+path = "src/bin/ios-mjpeg.rs"
+
+[[bin]]
+name = "measure-android"
+path = "src/bin/measure-android.rs"
+
+[dependencies]
+libc = "0.2"
+ureq = { version = "2", default-features = false }

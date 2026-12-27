@@ -1,0 +1,36 @@
+services:
+  farm-relay:
+    build:
+      context: ../..
+      dockerfile: deploy/relay/Dockerfile
+    restart: unless-stopped
+    environment:
+      LDF_BIND: "0.0.0.0:8080"
+      LDF_STUN_BIND: "0.0.0.0:3478"
+      LDF_ENROLLMENT_TOKEN: "${LDF_ENROLLMENT_TOKEN:?Set LDF_ENROLLMENT_TOKEN in .env}"
+      LDF_TRUST_PROXY: "1"
+      LDF_TRUST_PROXY_HEADER: "x-real-ip"
+      RUST_LOG: "farm_relay=info"
+    expose:
+      - "8080"
+    ports:
+      - "3478:3478/udp"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - farm-relay
+    environment:
+      RELAY_DOMAIN: "${RELAY_DOMAIN:?Set RELAY_DOMAIN in .env (e.g. relay.example.com)}"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

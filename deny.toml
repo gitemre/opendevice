@@ -1,0 +1,25 @@
+# License policy for `cargo deny check licenses`
+# (run by the `licenses` job in .github/workflows/ci.yml).
+#
+# Every entry below is justified by at least one crate in the current
+# dependency graph. Licenses that only appear as an alternative branch of an
+# SPDX OR expression (e.g. LGPL-2.1-or-later for r-efi, Unlicense for
+# aho-corasick) are deliberately not allowed. Re-derive the list from
+# `cargo metadata` when dependencies change.
+
+[licenses]
+# A LICENSE file must match a known license with >= 90% confidence; crates
+# that declare an SPDX expression in their manifest are matched exactly.
+confidence-threshold = 0.9
+
+allow = [
+    "MIT",                           # axum, tokio, tracing, ...
+    "Apache-2.0",                    # rusty_h265, sync_wrapper, ...
+    "Apache-2.0 WITH LLVM-exception", # wasi, wasip2, wit-bindgen
+    "BSD-2-Clause",                  # openh264, openh264-sys2
+    "BSD-3-Clause",                  # curve25519-dalek, ed25519-dalek, subtle
+    "ISC",                           # rustls-webpki, untrusted, ring
+    "Unicode-3.0",                   # unicode-ident
+    "Zlib",                          # zlib-rs
+    "CDLA-Permissive-2.0",            # webpki-roots
+]

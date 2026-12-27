@@ -1,0 +1,58 @@
+[package]
+name = "farm-wall"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+device-farm-p2p = { workspace = true }
+device-farm-protocol = { workspace = true }
+device-farm-security = { workspace = true }
+hex = { workspace = true }
+hmac = { workspace = true }
+sha2 = { workspace = true }
+subtle = { workspace = true }
+# Native UI framework (pre-release; pinned to a `dev` rev in the workspace).
+# `tooling` keeps --snap/--tree/--scene/--realtime available in release builds
+# too (Rune strips them otherwise), so a distributed wall can still be probed
+# headlessly.
+rune = { workspace = true, features = ["tooling"] }
+# OpenCode's design language (tokens, fonts, icons) as a Rune theme.
+rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "adbf9107d950adb48d37ef40153ec8e918a2b6fa" }
+
+# Async runtime + WebSocket client for the preview connections
+tokio = { workspace = true }
+tokio-tungstenite = { workspace = true }
+futures-util = "0.3"
+# Installs the process-wide crypto provider `wss://` needs.
+rustls = { workspace = true }
+
+# Serialization
+serde = { workspace = true }
+serde_json = "1"
+chrono = { workspace = true }
+flate2 = "1"
+
+# HTTP client for the `/api/devices` poll (no TLS: the wall targets the LAN
+# farm-server over plain http; add the `tls` feature when https is needed).
+ureq = { version = "2", default-features = false }
+
+# Cross-platform H.264 / HEVC software decode into GPU NV12 ByteFrames
+# (used on Windows/Linux and as a fallback when hardware decode is unavailable).
+openh264 = { workspace = true }
+rusty_h265 = { workspace = true }
+
+# H.264/HEVC hardware decode into a Rune surface on macOS (VideoToolbox).
+[target.'cfg(target_os = "macos")'.dependencies]
+videotoolbox = { workspace = true }
+apple-cf = { workspace = true }
+
+# Relay end-to-end tests run a real relay and agent in-process (see
+# src/relay.rs tests), the same pattern as device-farm-agent/tests/relay_session.rs.
+[dev-dependencies]
+farm-relay = { path = "../farm-relay" }
+farm-server = { path = "../farm-server" }
+device-farm-agent = { path = "../device-farm-agent" }
+axum = { workspace = true }

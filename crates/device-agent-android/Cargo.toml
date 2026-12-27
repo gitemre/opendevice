@@ -1,0 +1,45 @@
+[package]
+name = "device-agent-android"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+device-farm-protocol = { workspace = true }
+device-log-util = { workspace = true }
+
+# Async runtime
+tokio = { workspace = true }
+
+# WebSocket client (agent → farm server)
+rustls = { workspace = true }
+tokio-tungstenite = { workspace = true }
+
+# WS socket splitting / stream helpers
+futures-util = "0.3"
+
+# Error handling
+anyhow = { workspace = true }
+
+# iOS DeviceKit JSON-RPC payloads
+serde_json = "1"
+
+# Logging & tracing
+tracing = { workspace = true }
+
+# Android JNI bridge (Phase C1) and Unix fd handling for nativeFeedStream.
+# Keep this target-specific table last: everything after it would otherwise be
+# parsed as Unix-only and break Windows builds.
+[target.'cfg(unix)'.dependencies]
+jni = "0.21"
+libc = "0.2"
+
+[dev-dependencies]
+tracing-subscriber = { workspace = true }
+webpki-roots = "0.26"
+
+[lib]
+name = "device_agent_android"
+crate-type = ["cdylib", "staticlib", "lib"]

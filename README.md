@@ -25,16 +25,27 @@ Open **OpenDevice** and plug in your iPhone or Android over USB. Everything happ
 <details>
 <summary><strong>Build from source, platform notes &amp; packaging</strong></summary>
 
-### Run from source (Rust 1.88+)
+### Run from source (Rust 1.99.1)
+
+Install Rust with rustup. The repository pins the same toolchain as the Rune revision in Cargo.lock. If Cargo reports `no matching package named rune found`, check `rustc --version` inside the checkout and remove any older toolchain override.
 
 ```bash
 git clone https://github.com/gitemre/opendevice.git && cd opendevice
-cargo build --release -p farm-app -p device-farm-agent && ./target/release/farm
+cargo build --locked --release -p farm-app -p device-farm-agent
+# Android only, using the same scrcpy-server version as the release bundles
+curl -fLsS https://github.com/Genymobile/scrcpy/releases/download/v3.3.1/scrcpy-server-v3.3.1 \
+  -o target/release/scrcpy-server.jar
+# Verify the Android download on macOS
+echo "a0f70b20aa4998fbf658c94118cd6c8dab6abbb0647a3bdab344d70bc1ebcbb8  target/release/scrcpy-server.jar" | shasum -a 256 -c -
+./target/release/farm
 ```
 
-### USB prerequisites (checked automatically inside the app)
-- **Android:** `adb` (`brew install --cask android-platform-tools` on macOS, `winget install Google.PlatformTools` on Windows, `sudo apt install android-tools-adb scrcpy` on Linux).
+### USB prerequisites
+- **Android:** Enable USB debugging and authorize the computer. Source builds need **scrcpy-server 3.3.1** beside `device-farm-agent` as `scrcpy-server.jar` (see above), or set `SCRCPY_SERVER` to the file path. Also install `adb` (`brew install --cask android-platform-tools` on macOS, `winget install Google.PlatformTools` on Windows, `sudo apt install android-tools-adb scrcpy` on Linux).
 - **iOS (27+):** Built-in `usbmuxd` on macOS / **Apple Devices** on Windows / `usbmuxd` on Linux — unlock phone, tap **Trust**, enable **Developer Mode**. *(iOS 15–26: `cargo xtask ios-setup`.)*
+  - Open the iPhone screen in OpenDevice and keep it unlocked while **Preparing iPhone…** is visible. OpenDevice automatically sets up the Developer Disk Image (DDI) if the display service is missing. No Xcode or pymobiledevice3 installation is needed for this flow.
+  - The first setup downloads about 20 MB from [DeveloperDiskImage on GitHub](https://github.com/doronz88/DeveloperDiskImage/tree/d35005adb77a9912fcacda65873cd7f08fb72f7f/PersonalizedImages/Xcode_iOS_DDI_Cryptex). Each installation needs internet access to Apple for device-specific signing. [How setup, image replacement and privacy work](docs/ios-ddi.md).
+  - If iOS blocks capture with error **9022**, follow the reason shown on screen. End the phone or VoIP call, or stop the app using the camera or microphone. Capture retries every 5 seconds.
 - **Package release bundles:** `cargo xtask package-mac-app` (macOS) · `cargo xtask package-win` (Windows).
 
 </details>
@@ -57,6 +68,8 @@ cargo build --release -p farm-app -p device-farm-agent && ./target/release/farm
 ![OpenDevice Deployment and Network Topology](docs/assets/opendevice-architecture.svg)
 
 Full Direct P2P protocol walkthrough and self-hosted `farm-relay` Docker setup: [docs/remote-sharing.md](docs/remote-sharing.md).
+
+Run `cargo p2p-lab` for a [single-computer P2P test](docs/remote-sharing.md#4-single-computer-p2p-lab) with simulated UDP paths. Use `cargo p2p-check` separately to check live STUN and DHT access.
 
 <details>
 <summary><strong>Workspace crates &amp; environment variables</strong></summary>
@@ -82,6 +95,7 @@ Full Direct P2P protocol walkthrough and self-hosted `farm-relay` Docker setup: 
 | `FARM_AUTH_TOKEN` | *(unset)* | Shared Bearer secret + HMAC-SHA256 LAN beacon authentication |
 | `FARM_SHARE_LAN` | `0` | Start with `Share on LAN` enabled |
 | `LDF_P2P` / `LDF_UPNP` | `1` / `1` | Disable Direct P2P QUIC (`0`) or Host-side UPnP port mapping (`0`) |
+| `LDF_P2P_STUN_ONLY` | `0` | Set to `1` on both peers for diagnostics to advertise only the STUN mapping and skip LAN candidates and UPnP |
 | `LDF_ENROLLMENT_TOKEN` | *(required)* | Enrollment secret for self-hosted `farm-relay` |
 | `LDF_TRUST_PROXY` / `LDF_TRUST_PROXY_HEADER` | `0` / `x-real-ip` | Reverse-proxy client IP handling for `farm-relay` |
 | `SCRCPY_SERVER` / `SCRCPY_SERVER_SHA256` | auto | Custom `scrcpy-server.jar` path and optional SHA-256 integrity pin |

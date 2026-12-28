@@ -16,7 +16,7 @@ use std::{
 use device_farm_p2p::{
     DhtNode, HostOffer, P2pLink, P2pSession, SERVERLESS_P2P_URL, SERVERLESS_PUNCH_TIMEOUT,
     derive_session_verification_code, derive_verification_code,
-    dht::{derive_punch_auth_key, random_nonce_hex},
+    dht::{HostNotice, derive_punch_auth_key, random_nonce_hex},
     is_serverless_p2p_url,
 };
 use device_farm_protocol::{
@@ -45,7 +45,7 @@ const SERVERLESS_READY_TIMEOUT: Duration = Duration::from_secs(20);
 const DHT_POLL_INTERVAL: Duration = Duration::from_millis(1_000);
 const DHT_REFRESH_INTERVAL: Duration = Duration::from_secs(90);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
-const APPROVAL_TIMEOUT: Duration = Duration::from_secs(60);
+const APPROVAL_TIMEOUT: Duration = device_farm_p2p::SERVERLESS_APPROVAL_TIMEOUT;
 const PING_INTERVAL: Duration = Duration::from_secs(15);
 
 static CRYPTO_INIT: OnceLock<()> = OnceLock::new();
@@ -118,6 +118,7 @@ pub enum RemoteShareStatus {
         scope: String,
         expires_at_ms: u64,
     },
+    ConnectingPeer,
     PendingApproval {
         relay_url: String,
         relay_device_id: String,
@@ -166,6 +167,7 @@ impl fmt::Debug for RemoteShareStatus {
                 .field("scope", scope)
                 .field("expires_at_ms", expires_at_ms)
                 .finish(),
+            Self::ConnectingPeer => f.write_str("ConnectingPeer"),
             Self::PendingApproval {
                 relay_url,
                 relay_device_id,
@@ -391,21 +393,24 @@ impl RemoteShareManager {
     /// Accepts (`approve = true`) or rejects (`approve = false`) an incoming
     /// remote guest waiting in [`RemoteShareStatus::PendingApproval`].
     pub fn decide(&self, local_device_id: &str, approve: bool) -> Result<(), String> {
-        let tx = {
-            let mut shares = self
-                .shares
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let Some(handle) = shares.get_mut(local_device_id) else {
-                return Err("no active remote share for this device".to_string());
-            };
-            handle.approval.take()
-        };
-        let Some(tx) = tx else {
-            return Err("no incoming connection waiting for approval".to_string());
-        };
+        let mut shares = self.shares.lock().unwrap_or_else(|e| e.into_inner());
+        let handle = shares
+            .get_mut(local_device_id)
+            .ok_or("no active remote share for this device")?;
+        let tx = handle
+            .approval
+            .take()
+            .ok_or("no incoming connection waiting for approval")?;
+        // Publish the decision under the same lock as the single-use sender.
+        // The worker can only advance to Active/Error after we release it.
         tx.send(approve)
-            .map_err(|_| "incoming connection request already expired".to_string())
+            .map_err(|_| "incoming connection request already expired")?;
+        handle.status = if approve {
+            RemoteShareStatus::ConnectingPeer
+        } else {
+            RemoteShareStatus::Idle
+        };
+        Ok(())
     }
 
     fn set_pending_approval(
@@ -438,6 +443,9 @@ impl RemoteShareManager {
         if let Some(handle) = shares.get_mut(local_device_id)
             && handle.generation == generation
         {
+            if let RemoteShareStatus::Error { message } = &status {
+                tracing::warn!(device_id = %local_device_id, %message, "remote share failed");
+            }
             handle.status = status;
             handle.approval = None;
         }
@@ -1353,6 +1361,7 @@ async fn run_serverless_p2p_share(
         fp: p2p_session.cert_sha256().to_string(),
         s: scope_name(permissions).to_string(),
         d: device_name.clone(),
+        heartbeats: true,
         exp: expires_at_ms,
         tb: 0,
     };
@@ -1390,6 +1399,9 @@ async fn run_serverless_p2p_share(
         "serverless Direct P2P local candidates"
     );
 
+    // Keep the advertised UDP mapping open while the user shares the code
+    // and reviews the request. Drop this future before QUIC owns the socket.
+    let mut keepalive = Box::pin(p2p_session.keep_mapping_alive());
     // 3. Poll DHT for the Guest's encrypted answer until matched, stopped, or expired.
     let mut poll_tick = tokio::time::interval(DHT_POLL_INTERVAL);
     poll_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -1400,6 +1412,7 @@ async fn run_serverless_p2p_share(
     let deadline = tokio::time::Instant::now() + Duration::from_secs(ttl_secs);
     let guest_answer = loop {
         tokio::select! {
+            _ = &mut keepalive => unreachable!(),
             _ = &mut stop_rx => {
                 manager.clear_if_gen(&local_device_id, generation);
                 return;
@@ -1424,6 +1437,16 @@ async fn run_serverless_p2p_share(
             }
         }
     };
+
+    let notices = match dht.notices(&raw_code, &guest_answer) {
+        Ok(channel) => channel,
+        Err(err) => {
+            fail(&manager, &mut ready_tx, err);
+            return;
+        }
+    };
+    notices.prepare_publish();
+    let mut heartbeats = Box::pin(notices.clone().send_heartbeats());
 
     // 3b. Host explicit Accept / Reject confirmation before hole-punching or
     // accepting the Guest's mTLS QUIC connection.
@@ -1452,14 +1475,19 @@ async fn run_serverless_p2p_share(
             },
             approval_tx,
         ) {
+            notices.notify(HostNotice::Cancelled);
             return;
         }
         let approved = tokio::select! {
+            _ = &mut heartbeats => unreachable!(),
+            _ = &mut keepalive => unreachable!(),
             _ = &mut stop_rx => {
+                notices.notify(HostNotice::Cancelled);
                 manager.clear_if_gen(&local_device_id, generation);
                 return;
             }
             _ = tokio::time::sleep(APPROVAL_TIMEOUT) => {
+                notices.notify(HostNotice::ApprovalExpired);
                 manager.set_status(
                     &local_device_id,
                     generation,
@@ -1469,9 +1497,14 @@ async fn run_serverless_p2p_share(
                 );
                 return;
             }
-            decision = approval_rx => matches!(decision, Ok(true)),
+            decision = approval_rx => decision,
         };
-        if !approved {
+        if !matches!(approved, Ok(true)) {
+            notices.notify(if approved.is_err() {
+                HostNotice::Cancelled
+            } else {
+                HostNotice::Declined
+            });
             tracing::info!(
                 device_id = %local_device_id,
                 "host rejected incoming serverless P2P connection"
@@ -1481,10 +1514,13 @@ async fn run_serverless_p2p_share(
         }
     }
 
+    drop(keepalive);
+
     // 4. Derive session-unique hole-punch auth key and establish Direct mTLS QUIC link.
     let auth_key = match derive_punch_auth_key(&raw_code, &host_nonce, &guest_answer.gn) {
         Ok(k) => k,
         Err(err) => {
+            notices.notify(HostNotice::ConnectionFailed);
             manager.set_status(
                 &local_device_id,
                 generation,
@@ -1495,7 +1531,9 @@ async fn run_serverless_p2p_share(
     };
 
     let mut link = match tokio::select! {
+        _ = &mut heartbeats => unreachable!(),
         _ = &mut stop_rx => {
+            notices.notify(HostNotice::Cancelled);
             manager.clear_if_gen(&local_device_id, generation);
             return;
         }
@@ -1508,12 +1546,17 @@ async fn run_serverless_p2p_share(
     } {
         Ok(link) => link,
         Err(err) => {
+            notices.notify(if err == device_farm_p2p::punch::TIMEOUT_ERROR {
+                HostNotice::UdpTimeout
+            } else {
+                HostNotice::ConnectionFailed
+            });
             manager.set_status(
                 &local_device_id,
                 generation,
                 RemoteShareStatus::Error {
                     message: format!(
-                        "Direct P2P connection failed ({err}). If both networks block UDP, configure a Custom Relay Server."
+                        "Direct P2P failed ({err}). Check VPN/WARP and UDP on both networks. Retry with a new code or use a Custom Relay Server."
                     ),
                 },
             );
@@ -1521,6 +1564,7 @@ async fn run_serverless_p2p_share(
         }
     };
 
+    drop(heartbeats);
     // 5. Acquire concurrent device lease and stream directly over pinned QUIC.
     let Some(mut lease) = hub.bridge_lease(&local_device_id) else {
         link.close();

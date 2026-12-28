@@ -13,7 +13,8 @@
 //! - A usbmuxd endpoint. macOS ships it; Windows gets it from Apple Devices or
 //!   iTunes (Apple Mobile Device Support, TCP `127.0.0.1:27015`); Linux needs
 //!   the `usbmuxd` package plus its udev rules.
-//! - No Xcode or Mac is required for the iOS 27+ CoreDevice path.
+//! - iOS 27+ capture needs a compatible Developer Disk Image on the device.
+//!   OpenDevice prepares it automatically if the display service is absent.
 //!
 //! Set `USBMUXD_SOCKET_ADDRESS` (or `--ios-usbmuxd` / `LDF_USBMUXD_ADDR`) when
 //! usbmuxd is not at the platform default location.
@@ -58,10 +59,11 @@ pub use legacy::{
     read_secret_file, reserve_free_port,
 };
 pub use transport::{
-    HidRequest, IOS_OPERATION_TIMEOUT, IosApp, IosBattery, IosButton, IosCall, IosDeviceEntry,
-    IosDeviceInfo, IosDeviceSource, IosDisplay, IosHidSession, IosTransport, MockDisplay,
-    MockTransport, TransportFuture, UsbmuxdSource, UsbmuxdTransport, parse_primary_display_size,
-    parse_usbmuxd_addr, plist_number, process_belongs_to_app, usbmuxd_unavailable,
+    DdiStatus, HidRequest, IOS_OPERATION_TIMEOUT, IosApp, IosBattery, IosButton, IosCall,
+    IosDeviceEntry, IosDeviceInfo, IosDeviceSource, IosDisplay, IosHidSession, IosTransport,
+    MockDisplay, MockTransport, TransportFuture, UsbmuxdSource, UsbmuxdTransport,
+    parse_primary_display_size, parse_usbmuxd_addr, plist_number, process_belongs_to_app,
+    usbmuxd_unavailable,
 };
 pub use video::{
     ACCESS_UNIT_QUEUE_CAPACITY, AccessUnitSplitter, DEFAULT_BITRATE_BPS, GeometryMatch, HEVC_CODEC,

@@ -35,8 +35,7 @@ const DEFAULT_PUNCH_TIMEOUT: Duration = Duration::from_secs(3);
 /// Generous hole-punching window for zero-server WAN connections where DHT
 /// answer pickup can lag slightly between peers.
 pub const SERVERLESS_PUNCH_TIMEOUT: Duration = Duration::from_secs(12);
-/// Maximum time a Guest waits during hole-punching while the Host decides
-/// whether to accept or reject the incoming connection request.
+/// Maximum time the Host has to accept or reject the incoming request.
 pub const SERVERLESS_APPROVAL_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Prepared local UDP socket + candidates + ephemeral mTLS cert waiting for
@@ -79,6 +78,7 @@ impl P2pSession {
     pub async fn prepare_serverless(is_host: bool) -> Result<Self, String> {
         let mut session = Self::prepare(None, is_host).await?;
         if is_host
+            && !candidates::stun_only()
             && upnp::is_upnp_enabled()
             && let Ok(local_addr) = session.socket.local_addr()
             && let Some(lan_ip) = upnp::first_lan_ipv4(&session.candidates)
@@ -91,6 +91,21 @@ impl P2pSession {
             session.upnp_lease = Some(lease);
         }
         Ok(session)
+    }
+
+    /// Refresh the STUN mapping on the offer socket until approval or cancellation.
+    /// This future runs only before punching, never alongside QUIC.
+    pub async fn keep_mapping_alive(&self) -> ! {
+        let servers = candidates::stun_servers_for(self.relay_url.as_deref());
+        loop {
+            tokio::time::sleep(Duration::from_secs(12)).await;
+            if let Some(mapped) =
+                stun::query_first_stun(&self.socket, &servers, Duration::from_millis(1100)).await
+                && !self.candidates.contains(&mapped.to_string())
+            {
+                tracing::warn!(%mapped, "UDP mapping changed since publishing the offer");
+            }
+        }
     }
 
     /// UDP `ip:port` candidates to advertise in `ControlMsg::P2pOffer` or DHT.
@@ -134,7 +149,9 @@ impl P2pSession {
         let allow_loopback = candidates::peer_loopback_allowed(self.relay_url.as_deref());
         let addrs = candidates::parse_peer_candidates(peer_candidates, allow_loopback);
         let (std_sock, peer_addr) =
-            punch::punch(self.socket, &addrs, &auth_key, true, timeout).await?;
+            punch::punch(self.socket, &addrs, &auth_key, true, timeout).await
+                .inspect_err(|error| tracing::warn!(host = true, local = ?self.candidates, attempted = ?addrs,
+                    upnp = self.upnp_lease.is_some(), ?timeout, %error, "Direct P2P UDP negotiation failed"))?;
         transport::accept_host(
             std_sock,
             peer_addr,
@@ -142,7 +159,7 @@ impl P2pSession {
             guest_cert_sha256,
             self.upnp_lease,
         )
-        .await
+        .await.inspect_err(|error| tracing::warn!(host = true, %peer_addr, attempted = ?addrs, %error, "Direct P2P QUIC connection failed"))
     }
 
     /// Runs authenticated UDP hole-punching and dials the Host's QUIC server on
@@ -174,7 +191,9 @@ impl P2pSession {
         let allow_loopback = candidates::peer_loopback_allowed(self.relay_url.as_deref());
         let addrs = candidates::parse_peer_candidates(peer_candidates, allow_loopback);
         let (std_sock, peer_addr) =
-            punch::punch(self.socket, &addrs, &auth_key, false, timeout).await?;
+            punch::punch(self.socket, &addrs, &auth_key, false, timeout).await
+                .inspect_err(|error| tracing::warn!(host = false, local = ?self.candidates, attempted = ?addrs,
+                    upnp = self.upnp_lease.is_some(), ?timeout, %error, "Direct P2P UDP negotiation failed"))?;
         transport::connect_guest(
             std_sock,
             peer_addr,
@@ -182,7 +201,7 @@ impl P2pSession {
             host_cert_sha256,
             self.upnp_lease,
         )
-        .await
+        .await.inspect_err(|error| tracing::warn!(host = false, %peer_addr, attempted = ?addrs, %error, "Direct P2P QUIC connection failed"))
     }
 }
 

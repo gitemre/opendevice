@@ -755,3 +755,23 @@ fn each_tile_connects_to_its_own_server() {
         "no cross-server previews: {paths_b:?}"
     );
 }
+
+#[test]
+fn capture_failure_is_visible_until_video_recovers() {
+    let mut tile = TilePreview::default();
+    tile.state.status = PreviewStatus::Waiting;
+    apply(&mut tile.state, Frame::control(ControlMsg::PreparingDisplay));
+    assert_eq!(tile.state.status, PreviewStatus::PreparingDisplay);
+    apply(
+        &mut tile.state,
+        Frame::control(ControlMsg::CaptureUnavailable {
+            message: "Call in progress".into(),
+        }),
+    );
+    assert_eq!(
+        tile.state.status,
+        PreviewStatus::CaptureUnavailable("Call in progress".into())
+    );
+    assert!(live_once(&mut tile));
+    assert_eq!(tile.state.status, PreviewStatus::Live);
+}

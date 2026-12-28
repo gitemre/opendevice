@@ -202,6 +202,12 @@ pub enum ControlMsg {
     Release {
         session_id: String,
     },
+    /// Agent → viewers: automatic iOS developer image setup is in progress.
+    PreparingDisplay,
+    /// Agent → viewers: capture could not start. Cleared by the first video frame.
+    CaptureUnavailable {
+        message: String,
+    },
     /// Viewer → Agent: read or change whitelisted developer settings.
     DevSettingRequest {
         request_id: u64,

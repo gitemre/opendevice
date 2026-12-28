@@ -99,6 +99,8 @@ fn headless_snapshot_renders_one_focused_tile() {
 #[test]
 fn worst_case_scenes_do_not_overflow() {
     for scene in [
+        "capture_error",
+        "preparing_display",
         "worst_meta",
         "worst_tile",
         "worst_dev",
@@ -135,8 +137,25 @@ fn worst_case_scenes_do_not_overflow() {
             warnings.is_empty(),
             "{scene} overflows at 900x600: {warnings:?}"
         );
+        if scene == "preparing_display" {
+            assert!(tree_json.contains("Preparing iPhone"));
+            assert!(tree_json.contains("Developer Disk Image"));
+            assert!(!tree_json.contains("retry-capture-iphone-12"));
+        }
+        if scene == "capture_error" {
+            for label in [
+                "Developer Disk Image",
+                "Retrying automatically",
+                "retry-capture-iphone-12",
+            ] {
+                assert!(
+                    tree_json.contains(label),
+                    "capture error UI missing {label}"
+                );
+            }
+        }
         if scene == "worst_dev" {
-            for label in ["Show taps", "TOUCH", "Apply", "Filter settings"] {
+            for label in ["Show taps", "TOUCH", "Reset to Defaults", "device offline"] {
                 assert!(tree_json.contains(label), "the Dev pane has {label}");
             }
         }
@@ -157,7 +176,7 @@ fn worst_case_scenes_do_not_overflow() {
     }
 
     // Compact responsive window size (720x540) must also render without overflow.
-    for scene in ["focus", "worst_dev"] {
+    for scene in ["focus", "worst_dev", "capture_error", "preparing_display"] {
         let png = std::env::temp_dir().join(format!(
             "farm-wall-compact-{scene}-{}.png",
             std::process::id()

@@ -136,6 +136,10 @@ pub enum PreviewStatus {
     Connecting(Option<String>),
     /// Connected, `StreamInfo` received, waiting for the first video NAL.
     Waiting,
+    /// The agent is setting up the iOS developer image.
+    PreparingDisplay,
+    /// The connection is healthy but the agent could not open the display.
+    CaptureUnavailable(String),
     /// Video NALs are flowing.
     Live,
     /// A relay session ended; it does not reconnect because its code is used up.
@@ -794,6 +798,18 @@ impl PreviewHub {
         );
         let _ = mode.send(enabled);
         true
+    }
+
+    /// A control stream can request a fresh picture directly. A read-only
+    /// preview reconnects so the server requests one without acquiring control.
+    pub fn retry_capture(&self, device_id: &str) {
+        if self.send_input(device_id, Frame::KeyframeReq) {
+            return;
+        }
+        let tasks = self.inner.tasks.lock().expect("tasks lock");
+        if let Some(task) = tasks.get(device_id) {
+            task.mode.send_modify(|_| {});
+        }
     }
 
     /// Queues one input frame on the device's connection (LAN control stream

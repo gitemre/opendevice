@@ -9,6 +9,8 @@
 //! process per role.
 
 pub mod cli;
+#[cfg(target_os = "macos")]
+mod legacy_agent;
 pub mod server;
 
 use std::net::SocketAddr;
@@ -43,18 +45,21 @@ pub fn run() -> anyhow::Result<()> {
     }
 }
 
-/// The all-in-one mode: embedded server first, then the wall in this process.
-///
-/// The server runs on its own tokio runtime in a background thread, so the
-/// Rune event loop owns the main thread. When another farm-server already
-/// owns `127.0.0.1:8080` (a second `farm` window, or a dev `farm-server`) the
-/// wall simply connects to it instead of failing to bind.
 /// Managed child `device-farm-agent` running alongside the all-in-one `farm`
 /// window, terminated cleanly when the window exits.
 struct LocalAgentGuard(std::process::Child);
 
 impl Drop for LocalAgentGuard {
     fn drop(&mut self) {
+        // Closing our end lets the agent shut down even on platforms where
+        // the native UI exits the process without unwinding this guard.
+        drop(self.0.stdin.take());
+        for _ in 0..25 {
+            if matches!(self.0.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
@@ -78,7 +83,11 @@ fn maybe_spawn_local_agent(base_url: &str, local_token: Option<&str>) -> Option<
     }
     let exe = find_agent_binary()?;
     let mut cmd = std::process::Command::new(&exe);
-    cmd.args(["--server", base_url]);
+    #[cfg(target_os = "macos")]
+    legacy_agent::stop_orphans(&exe, base_url, &server::log_dir());
+    cmd.args(["--server", base_url])
+        .env("LDF_MANAGED_STDIN", "1")
+        .stdin(std::process::Stdio::piped());
     if let Some(token) = local_token {
         cmd.env("LDF_LOCAL_TOKEN", token);
     }
@@ -120,6 +129,12 @@ fn maybe_spawn_local_agent(base_url: &str, local_token: Option<&str>) -> Option<
     }
 }
 
+/// The all-in-one mode: embedded server first, then the wall in this process.
+///
+/// The server runs on its own tokio runtime in a background thread, so the
+/// Rune event loop owns the main thread. When another farm-server already
+/// owns `127.0.0.1:8080` (a second `farm` window, or a dev `farm-server`) the
+/// wall simply connects to it instead of failing to bind.
 fn run_all_in_one() -> anyhow::Result<()> {
     let log_file = server::init_app_logging();
     tracing::info!(

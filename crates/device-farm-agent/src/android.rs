@@ -187,7 +187,7 @@ fn default_scrcpy_candidates() -> Vec<PathBuf> {
             candidates.push(parent.join("Resources").join("scrcpy-server.jar"));
         }
     }
-    if let Some(data_dir) = user_app_data_dir() {
+    if let Some(data_dir) = crate::config::user_app_data_dir() {
         candidates.push(data_dir.join("scrcpy-server.jar"));
         candidates.push(data_dir.join("scrcpy-server"));
     }
@@ -226,40 +226,6 @@ fn default_scrcpy_candidates() -> Vec<PathBuf> {
         candidates.push(PathBuf::from("/usr/local/share/scrcpy/scrcpy-server"));
     }
     candidates
-}
-
-fn user_app_data_dir() -> Option<PathBuf> {
-    #[cfg(target_os = "windows")]
-    {
-        std::env::var_os("LOCALAPPDATA")
-            .filter(|v| !v.is_empty())
-            .map(|dir| PathBuf::from(dir).join("landevicefarm"))
-    }
-    #[cfg(target_os = "macos")]
-    {
-        std::env::var_os("HOME")
-            .filter(|v| !v.is_empty())
-            .map(|home| {
-                PathBuf::from(home)
-                    .join("Library")
-                    .join("Application Support")
-                    .join("landevicefarm")
-            })
-    }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    {
-        if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
-            return Some(PathBuf::from(xdg).join("landevicefarm"));
-        }
-        std::env::var_os("HOME")
-            .filter(|v| !v.is_empty())
-            .map(|home| {
-                PathBuf::from(home)
-                    .join(".local")
-                    .join("share")
-                    .join("landevicefarm")
-            })
-    }
 }
 
 /// Resolves the scrcpy-server jar: explicit flag, then `SCRCPY_SERVER`, then

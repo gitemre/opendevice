@@ -49,6 +49,7 @@ use idevice::{
     rsd::RsdHandshake,
     services::{
         afc::{AfcClient, opcode::AfcFopenMode},
+        cryptexd::CryptexdClient,
         installation_proxy::InstallationProxyClient,
         lockdown::LockdownClient,
     },
@@ -62,6 +63,8 @@ use tokio::{
 };
 
 use crate::AgentError;
+
+mod ddi;
 
 /// Upper bound for one service round trip (lockdown, tunnel, RSD, XPC).
 pub const IOS_OPERATION_TIMEOUT: Duration = Duration::from_secs(15);
@@ -260,6 +263,10 @@ pub trait IosTransport: Send + Sync {
     fn syslog(&self) -> TransportFuture<'_, mpsc::Receiver<String>>;
     /// Starts the display media stream shared by video capture and HID input.
     fn open_display(&self) -> TransportFuture<'_, Arc<dyn IosDisplay>>;
+    /// Optional automatic preparation when RSD lacks the iOS display service.
+    fn prepare_display(&self) -> Option<TransportFuture<'_, ()>> {
+        None
+    }
     /// Installs an `.ipa` package from `path` onto the connected iOS device.
     fn install_app<'a>(
         &'a self,
@@ -313,6 +320,56 @@ type DisplayClient = DisplayServiceClient<Box<dyn ReadWrite + 'static>>;
 struct RsdStack {
     handshake: RsdHandshake,
     handle: AdapterHandle,
+}
+
+/// A listed developer image does not guarantee that it provides displayservice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DdiStatus {
+    Listed { version: String },
+    NotListed,
+    Unknown,
+}
+
+/// Only query the device after display discovery fails. Older devices may
+/// lack cryptexd or deny the query, which tells us nothing about the DDI.
+async fn display_service_port(
+    handle: &mut impl RsdProvider,
+    handshake: &RsdHandshake,
+) -> Result<u16, AgentError> {
+    if let Some(service) = handshake.services.get(DISPLAY_SERVICE) {
+        return Ok(service.port);
+    }
+    // Open the stream explicitly because idevice 0.1.68's installed_ddi
+    // helper cannot be used in a Send future.
+    type Client = CryptexdClient<Box<dyn ReadWrite>>;
+    let name = Client::rsd_service_name();
+    let Some(service) = handshake.services.get(name.as_ref()) else {
+        return Err(AgentError::IosDisplayUnavailable(DdiStatus::Unknown));
+    };
+    let query = async {
+        let stream = handle.connect_to_service_port(service.port).await?;
+        let installed = Client::new(stream).await?.copy_installed().await?;
+        Ok::<_, IdeviceError>(
+            installed
+                .into_iter()
+                .find(|image| image.identifier == ddi::IDENTIFIER),
+        )
+    };
+    let status = match tokio::time::timeout(Duration::from_secs(2), query).await {
+        Ok(Ok(Some(image))) => DdiStatus::Listed {
+            version: image.version,
+        },
+        Ok(Ok(None)) => DdiStatus::NotListed,
+        Ok(Err(error)) => {
+            tracing::debug!(%error, "could not list iOS developer images");
+            DdiStatus::Unknown
+        }
+        Err(_) => {
+            tracing::debug!("iOS developer image query timed out");
+            DdiStatus::Unknown
+        }
+    };
+    Err(AgentError::IosDisplayUnavailable(status))
 }
 
 /// Runs `work` under [`IOS_OPERATION_TIMEOUT`] and maps `idevice` errors.
@@ -510,7 +567,7 @@ impl CoreDevice {
             .map(|service| service.port)
             .ok_or_else(|| {
                 AgentError::Internal(format!(
-                    "device did not advertise {DEVICE_INFO_SERVICE}; update iOS or check Developer Mode"
+                    "device did not advertise {DEVICE_INFO_SERVICE}. Waiting for video to determine screen size"
                 ))
             })?;
         let stream = bounded(
@@ -549,7 +606,7 @@ impl CoreDevice {
         AgentError,
     > {
         let stack = self.ensure_rsd(slot).await?;
-        let display_port = service_port(&stack.handshake, DISPLAY_SERVICE)?;
+        let display_port = display_service_port(&mut stack.handle, &stack.handshake).await?;
         let display_stream = bounded(
             "connect to the display service",
             stack.handle.connect_to_service_port(display_port),
@@ -621,9 +678,7 @@ fn service_port(handshake: &RsdHandshake, name: &str) -> Result<u16, AgentError>
         .get(name)
         .map(|service| service.port)
         .ok_or_else(|| {
-            AgentError::Internal(format!(
-                "device did not advertise {name}; update iOS or check Developer Mode"
-            ))
+            AgentError::Internal(format!("device did not advertise {name}. Check Developer Mode and the Developer Disk Image (DDI)"))
         })
 }
 
@@ -1329,6 +1384,10 @@ impl IosTransport for UsbmuxdTransport {
         Box::pin(self.open_display_session())
     }
 
+    fn prepare_display(&self) -> Option<TransportFuture<'_, ()>> {
+        Some(Box::pin(ddi::ensure(self.core.clone())))
+    }
+
     fn install_app<'a>(
         &'a self,
         path: &'a std::path::Path,
@@ -1624,6 +1683,7 @@ pub enum IosCall {
     },
     Syslog,
     OpenDisplay,
+    PrepareDisplay,
     CloseDisplay,
     KeyframeRequest,
     OpenHid,
@@ -1642,7 +1702,8 @@ struct MockState {
     launch_error: Option<String>,
     terminate_error: Option<String>,
     syslog_lines: Vec<String>,
-    display_error: Option<String>,
+    display_error: Option<AgentError>,
+    auto_ddi: Option<Result<(), AgentError>>,
     hevc_units: Vec<Vec<u8>>,
     end_hevc_stream: bool,
     hid_error: Option<String>,
@@ -1664,6 +1725,7 @@ impl Default for MockState {
             terminate_error: None,
             syslog_lines: Vec::new(),
             display_error: None,
+            auto_ddi: None,
             hevc_units: Vec::new(),
             end_hevc_stream: false,
             hid_error: None,
@@ -1766,8 +1828,25 @@ impl MockTransport {
     /// Makes [`IosTransport::open_display`] fail, as it would on a device
     /// without the display developer service.
     pub fn fail_display(self, message: impl Into<String>) -> Self {
-        self.lock().display_error = Some(message.into());
+        self.lock().display_error = Some(AgentError::Internal(message.into()));
         self
+    }
+
+    /// Simulates a device that does not advertise the display service.
+    pub fn missing_display_service(self, status: DdiStatus) -> Self {
+        self.lock().display_error = Some(AgentError::IosDisplayUnavailable(status));
+        self
+    }
+
+    /// Enables automatic DDI preparation with a scripted result.
+    pub fn with_auto_ddi(self, result: Result<(), AgentError>) -> Self {
+        self.lock().auto_ddi = Some(result);
+        self
+    }
+
+    /// Simulates the end of a call or a newly mounted developer image.
+    pub fn restore_display(&self) {
+        self.lock().display_error = None;
     }
 
     /// Makes [`IosDisplay::open_hid`] fail, as it would on a device without
@@ -1872,13 +1951,23 @@ impl IosTransport for MockTransport {
         })
     }
 
+    fn prepare_display(&self) -> Option<TransportFuture<'_, ()>> {
+        let result = self.lock().auto_ddi.clone()?;
+        Some(Box::pin(async move {
+            self.record(IosCall::PrepareDisplay);
+            result?;
+            self.restore_display();
+            Ok(())
+        }))
+    }
+
     fn open_display(&self) -> TransportFuture<'_, Arc<dyn IosDisplay>> {
         Box::pin(async move {
             self.record(IosCall::OpenDisplay);
             let (units, end_stream) = {
                 let state = self.lock();
-                if let Some(message) = &state.display_error {
-                    return Err(AgentError::Internal(message.clone()));
+                if let Some(error) = &state.display_error {
+                    return Err(error.clone());
                 }
                 (state.hevc_units.clone(), state.end_hevc_stream)
             };
@@ -1997,6 +2086,62 @@ impl IosHidSession for MockHidSession {
 mod tests {
     use super::*;
     use idevice::core_device::ExecutableUrl;
+
+    #[tokio::test(start_paused = true)]
+    async fn display_discovery_bounds_ddi_probe_and_skips_it_when_video_is_available() {
+        #[derive(Debug)]
+        struct StalledProvider(u32);
+        impl RsdProvider for StalledProvider {
+            async fn connect_to_service_port(
+                &mut self,
+                port: u16,
+            ) -> Result<Box<dyn ReadWrite>, IdeviceError> {
+                assert_eq!(port, 123);
+                self.0 += 1;
+                std::future::pending().await
+            }
+        }
+        let service = |port| idevice::rsd::RsdService {
+            port,
+            entitlement: String::new(),
+            uses_remote_xpc: true,
+            features: None,
+            service_version: None,
+        };
+        let mut handshake = RsdHandshake {
+            services: [(DEVICE_INFO_SERVICE.into(), service(100))].into(),
+            properties: Default::default(),
+            uuid: String::new(),
+            protocol_version: 1,
+        };
+        let mut provider = StalledProvider(0);
+        for with_cryptexd in [false, true] {
+            if with_cryptexd {
+                handshake
+                    .services
+                    .insert("com.apple.security.cryptexd.remote".into(), service(123));
+            }
+            let start = tokio::time::Instant::now();
+            assert!(matches!(
+                display_service_port(&mut provider, &handshake).await,
+                Err(AgentError::IosDisplayUnavailable(DdiStatus::Unknown))
+            ));
+            assert_eq!(
+                start.elapsed(),
+                Duration::from_secs(if with_cryptexd { 2 } else { 0 })
+            );
+        }
+        handshake
+            .services
+            .insert(DISPLAY_SERVICE.into(), service(456));
+        assert_eq!(
+            display_service_port(&mut provider, &handshake)
+                .await
+                .unwrap(),
+            456
+        );
+        assert_eq!(provider.0, 1);
+    }
 
     fn plist_from_xml(xml: &str) -> plist::Value {
         plist::from_bytes(xml.as_bytes()).expect("parse plist fixture")

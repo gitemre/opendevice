@@ -36,7 +36,7 @@ pub use secret_store::{KeyringStore, SecretStore};
 use std::fmt;
 
 /// Errors surfaced by the host agent runtime and its supporting modules.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum AgentError {
     UnknownDevice,
     InvalidScope,
@@ -45,6 +45,8 @@ pub enum AgentError {
     RelayUnavailable,
     RelayRejected(String),
     Busy,
+    IosDisplayUnavailable(ios::DdiStatus),
+    IosDdi(&'static str),
     Unsupported(&'static str),
     Internal(String),
 }
@@ -59,6 +61,11 @@ impl fmt::Display for AgentError {
             Self::RelayUnavailable => write!(f, "relay unavailable"),
             Self::RelayRejected(message) => write!(f, "relay rejected request: {message}"),
             Self::Busy => write!(f, "device is busy"),
+            Self::IosDdi(reason) => write!(f, "{reason}"),
+            Self::IosDisplayUnavailable(status) => write!(
+                f,
+                "device did not advertise com.apple.coredevice.displayservice (DDI {status:?})"
+            ),
             Self::Unsupported(feature) => write!(f, "unsupported: {feature}"),
             Self::Internal(message) => write!(f, "internal error: {message}"),
         }

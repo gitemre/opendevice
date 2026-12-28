@@ -217,6 +217,19 @@ async fn handle_device_socket(socket: WebSocket, hub: Arc<Hub>) {
                             Some(ControlMsg::Ping) => {
                                 let _ = control_tx.try_send(ServerCmd::Control(ControlMsg::Pong));
                             }
+                            Some(ControlMsg::PreparingDisplay) => {
+                                video
+                                    .lock()
+                                    .unwrap_or_else(|error| error.into_inner())
+                                    .publish(Frame::control(ControlMsg::PreparingDisplay));
+                            }
+                            Some(ControlMsg::CaptureUnavailable { message }) => {
+                                let mut state =
+                                    video.lock().unwrap_or_else(|error| error.into_inner());
+                                state.publish(Frame::control(ControlMsg::CaptureUnavailable {
+                                    message: message.chars().take(320).collect(),
+                                }));
+                            }
                             Some(result @ ControlMsg::DevSettingResult { .. }) => {
                                 // Agent answers travel back to the controlling
                                 // viewer through the per-device results fanout.

@@ -7,6 +7,9 @@ use device_farm_security::SessionKeys;
 use farm_relay::{RelayConfig, new_state, router};
 use std::net::SocketAddr;
 
+#[path = "p2p_lab.rs"]
+mod p2p_lab;
+
 /// Keeps the E2E on the file keystore: never touches the real OS keychain.
 struct FileOnlyStore;
 
@@ -495,6 +498,11 @@ async fn farm_wall_guest_upgrades_to_direct_p2p_against_real_farm_server() {
     hub.remote_shares()
         .decide("ios-live-p2p", true)
         .expect("host accepts incoming connection");
+    assert!(matches!(
+        hub.remote_shares().status("ios-live-p2p"),
+        RemoteShareStatus::ConnectingPeer | RemoteShareStatus::Active { .. }
+    ));
+    assert!(hub.remote_shares().decide("ios-live-p2p", true).is_err());
 
     let t0 = Instant::now();
     let mut active = false;

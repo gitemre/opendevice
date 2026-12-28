@@ -4,7 +4,7 @@ Thank you for your interest in contributing to **OpenDevice**!
 
 ## Development Prerequisites
 
-- **Rust `1.88+`** (edition 2024) with `rustfmt` and `clippy`
+- **Rust `1.99.1`** (edition 2024) with `rustfmt` and `clippy`
 - Optional security/dependency tools: `cargo-audit`, `cargo-deny`
 - Optional hardware testing tools:
   - **Android**: `adb` (Android Platform Tools) and `scrcpy-server.jar`
@@ -41,6 +41,7 @@ cargo audit
 ## Useful Developer Commands
 
 - Run the full local dev stack: `cargo xtask dev`
+- Run the [P2P lab](docs/remote-sharing.md#4-single-computer-p2p-lab) on one machine with `cargo p2p-lab`. Use `OD_LAB_WAIT_GUEST=1 cargo p2p-lab` to include the full host approval timeout.
 - Run unit tests for a single crate: `cargo test -p farm-server` / `cargo test -p device-farm-p2p`
 - Package macOS `.app` bundle: `cargo xtask package-mac-app`
 - Package Windows portable `.zip`: `cargo xtask package-win`

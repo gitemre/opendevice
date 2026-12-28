@@ -813,4 +813,14 @@ fn global_share_modal_renders_setup_and_invite_link_states() {
     rt.frame(0.15);
     assert!(rt.presented("share-accept").is_some());
     assert!(rt.presented("share-reject").is_some());
+    rt.update(|s, _| {
+        s.remote_share_states
+            .insert("pixel-8".into(), RemoteShareStatus::ConnectingPeer);
+    });
+    rt.frame(0.2);
+    assert!(rt.presented("share-connecting-peer").is_some());
+    assert!(rt.presented("share-stop").is_some());
+    // presented() also includes exiting nodes during the transition.
+    assert!(rt.find("share-accept").is_none());
+    assert!(rt.find("share-reject").is_none());
 }

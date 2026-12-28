@@ -586,6 +586,16 @@ impl State {
 
     /// Accepts or rejects an incoming remote guest waiting for Host approval.
     fn decide_remote_share(&mut self, device_id: &str, approve: bool) {
+        let Some(status @ RemoteShareStatus::PendingApproval { .. }) =
+            self.remote_share_states.get_mut(device_id)
+        else {
+            return;
+        };
+        *status = if approve {
+            RemoteShareStatus::ConnectingPeer
+        } else {
+            RemoteShareStatus::Idle
+        };
         self.remote_share
             .decide(self.base_url.clone(), device_id.to_string(), approve);
     }
@@ -1304,7 +1314,9 @@ fn poll(s: &mut State, dt: f64, tx: &mut Tx) -> bool {
     let fast_poll = s.remote_share_states.values().any(|st| {
         matches!(
             st,
-            RemoteShareStatus::Waiting { .. } | RemoteShareStatus::PendingApproval { .. }
+            RemoteShareStatus::Waiting { .. }
+                | RemoteShareStatus::PendingApproval { .. }
+                | RemoteShareStatus::ConnectingPeer
         )
     });
     if s.share_open || has_live_share {

@@ -52,6 +52,7 @@ apple-cf = { workspace = true }
 # Relay end-to-end tests run a real relay and agent in-process (see
 # src/relay.rs tests), the same pattern as device-farm-agent/tests/relay_session.rs.
 [dev-dependencies]
+mainline = { workspace = true }
 farm-relay = { path = "../farm-relay" }
 farm-server = { path = "../farm-server" }
 device-farm-agent = { path = "../device-farm-agent" }

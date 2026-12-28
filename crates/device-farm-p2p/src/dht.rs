@@ -31,6 +31,7 @@ use aes_gcm::{
     Aes256Gcm, Nonce,
     aead::{Aead, KeyInit},
 };
+use futures_util::StreamExt;
 use mainline::{Dht, MutableItem, SigningKey, async_dht::AsyncDht};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
@@ -49,6 +50,10 @@ const ROLE_GUEST: &[u8] = b"g";
 /// BEP-44 maximum item payload size is 1000 bytes; stay comfortably below it.
 const MAX_BEP44_BYTES: usize = 950;
 const DHT_OP_TIMEOUT: Duration = Duration::from_secs(12);
+const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(4);
+// The first heartbeat also requires the host to discover the guest's answer.
+const FIRST_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(18);
+const HOST_SILENCE_TIMEOUT: Duration = Duration::from_secs(14);
 const NONCE_LEN: usize = 12;
 
 /// Returns `true` when `url` selects zero-server Direct P2P mode (empty,
@@ -79,6 +84,9 @@ pub struct HostOffer {
     pub d: String,
     /// Unix epoch expiry timestamp in milliseconds.
     pub exp: u64,
+    /// Older hosts never publish heartbeats. Preserve their approval window.
+    #[serde(default, rename = "hb")]
+    pub heartbeats: bool,
     /// UTC 15-minute time bucket under which this offer was published.
     #[serde(default)]
     pub tb: u64,
@@ -112,7 +120,157 @@ pub struct DhtNode {
 
 static GLOBAL_DHT: OnceLock<Result<DhtNode, String>> = OnceLock::new();
 
+/// Terminal pre-connection outcomes only. Never publish raw error text or IPs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HostNotice {
+    Declined,
+    Cancelled,
+    ApprovalExpired,
+    UdpTimeout,
+    ConnectionFailed,
+}
+
+/// Per-attempt records bound to both nonces. Keep terminal notices separate
+/// from heartbeats so an in-flight heartbeat can never overwrite a failure.
+#[derive(Clone)]
+pub struct NoticeChannel {
+    inner: AsyncDht,
+    code: String,
+    bucket: u64,
+    salt: [u8; 8],
+    heartbeat_salt: [u8; 8],
+}
+
+impl NoticeChannel {
+    /// Start a lookup to cache the closest nodes' write tokens during approval.
+    /// Mainline starts the query synchronously, even if we drop the reader.
+    pub fn prepare_publish(&self) {
+        drop(self.lookup(&self.salt, None));
+    }
+
+    fn lookup(
+        &self,
+        salt: &[u8],
+        after: Option<i64>,
+    ) -> impl futures_util::Stream<Item = MutableItem> + Unpin {
+        let key = signing_key_for_code(&self.code, self.bucket).verifying_key();
+        self.inner.get_mutable(key.as_bytes(), Some(salt), after)
+    }
+
+    async fn publish(&self, reason: HostNotice) -> Result<(), String> {
+        let plaintext = serde_json::to_vec(&reason).map_err(|e| e.to_string())?;
+        self.put(&self.salt, now_unix_secs(), &plaintext).await
+    }
+
+    async fn put(&self, salt: &[u8], seq: i64, plaintext: &[u8]) -> Result<(), String> {
+        let sealed = seal_for_code(&self.code, self.bucket, salt, plaintext)?;
+        let item = MutableItem::new(
+            signing_key_for_code(&self.code, self.bucket),
+            &sealed,
+            seq,
+            Some(salt),
+        );
+        tokio::time::timeout(DHT_OP_TIMEOUT, self.inner.put_mutable(item, None))
+            .await
+            .map_err(|_| "DHT notice publish timed out".to_string())?
+            .map_err(|e| format!("DHT notice publish failed: {e}"))?;
+        Ok(())
+    }
+
+    /// Poll only while reviewing the request and negotiating the direct path.
+    pub async fn send_heartbeats(self) -> ! {
+        let mut seq = 0i64;
+        let mut timer = tokio::time::interval(HEARTBEAT_INTERVAL);
+        timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            timer.tick().await;
+            seq += 1;
+            if let Err(error) = self
+                .put(&self.heartbeat_salt, seq, &seq.to_be_bytes())
+                .await
+            {
+                tracing::debug!(%error, "P2P heartbeat publish failed");
+            }
+        }
+    }
+
+    /// A cached value may be returned by many replicas long after the host
+    /// disappears. Only a strictly newer authenticated counter extends the
+    /// deadline. The local monotonic clock works even with skewed host time.
+    pub async fn wait_for_silence(&self) {
+        use tokio::time::{Instant, timeout_at};
+        let mut deadline = Instant::now() + FIRST_HEARTBEAT_TIMEOUT;
+        let mut last = 0i64;
+        loop {
+            let next = Instant::now() + Duration::from_secs(2);
+            let mut items = self.lookup(&self.heartbeat_salt, Some(last));
+            loop {
+                let item = match timeout_at(deadline, items.next()).await {
+                    Ok(Some(item)) => item,
+                    Ok(None) => break,
+                    Err(_) => return,
+                };
+                if item.seq() > last
+                    && let Ok(bytes) =
+                        open_for_code(&self.code, self.bucket, &self.heartbeat_salt, item.value())
+                    && bytes == item.seq().to_be_bytes()
+                {
+                    last = item.seq();
+                    deadline = Instant::now() + HOST_SILENCE_TIMEOUT;
+                }
+            }
+            tokio::time::sleep_until(next.min(deadline)).await;
+            if Instant::now() >= deadline {
+                return;
+            }
+        }
+    }
+
+    /// Do not hold up the host UI or let clearing the share cancel the write.
+    pub fn notify(self, reason: HostNotice) {
+        tokio::spawn(async move {
+            if let Err(error) = self.publish(reason).await {
+                tracing::warn!(?reason, %error, "could not notify P2P guest");
+            }
+        });
+    }
+
+    /// Race against the guest's normal handshake deadline. No result on a
+    /// lookup is normal while waiting for approval or talking to an old host.
+    pub async fn wait(&self) -> HostNotice {
+        loop {
+            let next = tokio::time::Instant::now() + Duration::from_secs(1);
+            let mut items = self.lookup(&self.salt, None);
+            // Only one terminal outcome exists per attempt. Take the first
+            // valid reply without waiting for slow DHT nodes to finish.
+            while let Some(item) = items.next().await {
+                if let Ok(bytes) = open_for_code(&self.code, self.bucket, &self.salt, item.value())
+                    && let Ok(reason) = serde_json::from_slice(&bytes)
+                {
+                    tracing::info!(?reason, "host ended P2P setup");
+                    return reason;
+                }
+            }
+            tokio::time::sleep_until(next).await;
+        }
+    }
+}
+
 impl DhtNode {
+    pub fn notices(&self, code: &str, answer: &GuestAnswer) -> Result<NoticeChannel, String> {
+        let code = canonicalize_9digit(code)?;
+        let attempt = derive_punch_auth_key(&code, &answer.hn, &answer.gn)?;
+        let salt = |role: &[u8]| salt_for_code(&code, answer.tb, &[role, &attempt].concat());
+        Ok(NoticeChannel {
+            inner: self.inner.clone(),
+            salt: salt(b"host-end-v1:"),
+            heartbeat_salt: salt(b"host-heartbeat-v1:"),
+            bucket: answer.tb,
+            code,
+        })
+    }
+
     /// Returns (or lazily initializes) the process-wide Mainline DHT node.
     ///
     /// Respects optional `LDF_DHT_BOOTSTRAP` (comma-separated `host:port` list)
@@ -121,7 +279,6 @@ impl DhtNode {
     pub fn global() -> Result<Self, String> {
         GLOBAL_DHT
             .get_or_init(|| {
-                let mut builder = Dht::builder();
                 if let Ok(raw) = std::env::var("LDF_DHT_BOOTSTRAP") {
                     let list: Vec<String> = raw
                         .split(',')
@@ -130,10 +287,14 @@ impl DhtNode {
                         .map(ToOwned::to_owned)
                         .collect();
                     if !list.is_empty() {
-                        builder.bootstrap(&list);
+                        let local = list.iter().all(|addr| {
+                            addr.parse::<std::net::SocketAddrV4>()
+                                .is_ok_and(|addr| addr.ip().is_loopback())
+                        });
+                        return Self::with_bootstrap(&list, local);
                     }
                 }
-                let dht = builder
+                let dht = Dht::builder()
                     .build()
                     .map_err(|e| format!("failed to start local Mainline DHT node: {e}"))?;
                 Ok(Self {
@@ -496,7 +657,10 @@ fn open_for_code(
     let key = aead_key_for_code(canonical_code, bucket, salt);
     let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| format!("aead init: {e}"))?;
     cipher
-        .decrypt(Nonce::from_slice(&sealed[..NONCE_LEN]), &sealed[NONCE_LEN..])
+        .decrypt(
+            Nonce::from_slice(&sealed[..NONCE_LEN]),
+            &sealed[NONCE_LEN..],
+        )
         .map_err(|_| "aead decrypt failed".to_string())
 }
 
@@ -564,6 +728,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn host_notice_only_ends_the_matching_guest_attempt() {
+        let net = mainline::Testnet::builder(4).build().unwrap();
+        let host = DhtNode::with_bootstrap(&net.bootstrap, true).unwrap();
+        let guest = DhtNode::with_bootstrap(&net.bootstrap, true).unwrap();
+        let answer = GuestAnswer {
+            v: 1,
+            hn: random_nonce_hex(),
+            gn: random_nonce_hex(),
+            fp: "c".repeat(64),
+            c: vec!["127.0.0.1:1234".into()],
+            exp: now_millis() + 120_000,
+            tb: current_time_bucket(),
+        };
+        let publisher = host.notices("482 910 374", &answer).unwrap();
+        let listener = guest.notices("482910374", &answer).unwrap();
+        assert_eq!(publisher.heartbeat_salt, listener.heartbeat_salt);
+        assert_ne!(listener.salt, listener.heartbeat_salt);
+        let mut retry = answer.clone();
+        retry.gn = random_nonce_hex();
+        let other = guest.notices("482910374", &retry).unwrap();
+        assert_ne!(other.salt, listener.salt);
+        assert_ne!(other.heartbeat_salt, listener.heartbeat_salt);
+        retry = answer.clone();
+        retry.hn = random_nonce_hex();
+        assert_ne!(
+            guest.notices("482910374", &retry).unwrap().salt,
+            listener.salt
+        );
+
+        publisher
+            .publish(HostNotice::ConnectionFailed)
+            .await
+            .unwrap();
+        let received = tokio::time::timeout(Duration::from_secs(8), listener.wait())
+            .await
+            .unwrap();
+        assert_eq!(received, HostNotice::ConnectionFailed);
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), other.wait())
+                .await
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn old_offers_do_not_require_heartbeats() {
+        let legacy = serde_json::json!({
+            "v": 1, "n": "host", "fp": "a".repeat(64), "c": ["127.0.0.1:1234"],
+            "s": "view", "d": "Test device", "exp": now_millis() + 60_000
+        });
+        let offer: HostOffer = serde_json::from_value(legacy).unwrap();
+        assert!(!offer.heartbeats);
+    }
+
+    #[tokio::test]
     async fn full_serverless_9digit_dht_handshake_and_quic_stream_on_local_testnet() {
         // Spin up a 4-node in-process Mainline DHT testnet (zero external network).
         let testnet = mainline::Testnet::builder(4).build().expect("dht testnet");
@@ -593,6 +812,7 @@ mod tests {
             fp: host_session.cert_sha256().to_string(),
             s: "control".to_string(),
             d: "Redmi Note 12 Pro".to_string(),
+            heartbeats: false,
             exp,
             tb: 0,
         };
@@ -716,6 +936,7 @@ mod tests {
             fp: host_session.cert_sha256().to_string(),
             s: "control".to_string(),
             d: "Live Global DHT Device".to_string(),
+            heartbeats: false,
             exp,
             tb: 0,
         };

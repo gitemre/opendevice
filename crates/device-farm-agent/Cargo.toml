@@ -26,8 +26,8 @@ futures-util = "0.3"
 rustls = { workspace = true }
 tokio-tungstenite = { workspace = true }
 
-# Admin CLI HTTP client (plain HTTP to the loopback admin API; no TLS needed).
-ureq = { version = "2", default-features = false }
+# Admin loopback client and HTTPS for iOS developer images and Apple TSS.
+ureq = { version = "2", default-features = false, features = ["tls"] }
 
 # Serialization
 serde = { workspace = true }

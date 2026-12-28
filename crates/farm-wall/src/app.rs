@@ -79,6 +79,8 @@ pub fn run_with_base_and_token(base: Option<String>, local_token: Option<String>
         scenes: &[
             ("demo", scene_demo),
             ("focus", scene_focus),
+            ("capture_error", scene_capture_error),
+            ("preparing_display", scene_preparing_display),
             ("first_run", scene_first_run),
             ("report", scene_report),
             ("worst_meta", scene_worst_meta),

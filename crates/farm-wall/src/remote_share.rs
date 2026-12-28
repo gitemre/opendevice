@@ -32,6 +32,7 @@ pub(crate) enum RemoteShareStatus {
         scope: String,
         expires_at_ms: u64,
     },
+    ConnectingPeer,
     PendingApproval {
         relay_url: String,
         relay_device_id: String,
@@ -58,7 +59,10 @@ impl RemoteShareStatus {
     pub(crate) fn is_live(&self) -> bool {
         matches!(
             self,
-            Self::Waiting { .. } | Self::PendingApproval { .. } | Self::Active { .. }
+            Self::Waiting { .. }
+                | Self::ConnectingPeer
+                | Self::PendingApproval { .. }
+                | Self::Active { .. }
         )
     }
 }
@@ -134,6 +138,10 @@ impl RemoteShareClient {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(device_id, status);
+        self.notify();
+    }
+
+    fn notify(&self) {
         *self
             .inner
             .dirty
@@ -219,9 +227,14 @@ impl RemoteShareClient {
     }
 
     pub(crate) fn decide(&self, base_url: String, device_id: String, approve: bool) {
-        if !approve {
-            self.set_status(device_id.clone(), RemoteShareStatus::Idle);
-        }
+        self.set_status(
+            device_id.clone(),
+            if approve {
+                RemoteShareStatus::ConnectingPeer
+            } else {
+                RemoteShareStatus::Idle
+            },
+        );
         let client = self.clone();
         std::thread::spawn(move || {
             let endpoint = format!(
@@ -239,12 +252,26 @@ impl RemoteShareClient {
             if let Some(token) = crate::auth::bearer_token_for_url(&endpoint) {
                 req = req.set("Authorization", &format!("Bearer {token}"));
             }
-            let _ = req.send_string(&body);
-            client.refresh(base_url, device_id);
+            match req.send_string(&body) {
+                Ok(_) => client.refresh(base_url, device_id),
+                Err(err) => client.set_status(
+                    device_id,
+                    RemoteShareStatus::Error {
+                        message: format!("Could not confirm the connection request. {err}"),
+                    },
+                ),
+            }
         });
     }
 
     pub(crate) fn refresh(&self, base_url: String, device_id: String) {
+        let before = self
+            .inner
+            .statuses
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&device_id)
+            .cloned();
         let client = self.clone();
         std::thread::spawn(move || {
             let endpoint = format!(
@@ -263,7 +290,21 @@ impl RemoteShareClient {
                 && let Ok(text) = resp.into_string()
                 && let Ok(status) = serde_json::from_str::<RemoteShareStatus>(&text)
             {
-                client.set_status(device_id, status);
+                // A poll started before Accept must never resurrect the buttons.
+                let mut statuses = client
+                    .inner
+                    .statuses
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if statuses.get(&device_id) != before.as_ref()
+                    || (matches!(before, Some(RemoteShareStatus::ConnectingPeer))
+                        && matches!(status, RemoteShareStatus::PendingApproval { .. }))
+                {
+                    return;
+                }
+                statuses.insert(device_id, status);
+                drop(statuses);
+                client.notify();
             }
         });
     }
@@ -538,7 +579,7 @@ pub(super) fn share_modal(s: &State, device: &DeviceInfo, p: Palette) -> El {
                                 .grow(1.0)
                                 .min_w(0.0)
                                 .wrap()
-                                .max_lines(3),
+                                .max_lines(5),
                         ),
                 );
             }
@@ -703,6 +744,38 @@ pub(super) fn share_modal(s: &State, device: &DeviceInfo, p: Palette) -> El {
                 .child(actions)
                 .child(footer)
         }
+        RemoteShareStatus::ConnectingPeer => {
+            let stop_id = device_id.clone();
+            row()
+                .w_full()
+                .items_center()
+                .gap(10.0)
+                .py(16.0)
+                .key("share-connecting-peer")
+                .child(
+                    el().size(10.0, 10.0)
+                        .radius(5.0)
+                        .fill(p.accent(0))
+                        .cycle(rune::Cycle {
+                            period: 1.2,
+                            phase: 0.0,
+                            stops: &[(0.0, 0.25), (0.5, 1.0), (1.0, 0.25)],
+                            still: 1.0,
+                            fps: 30.0,
+                        }),
+                )
+                .child(text("Connecting…").font(SECTION).color(t.text))
+                .child(spacer())
+                .child(
+                    Button::new(ButtonKind::Secondary, "Cancel", ButtonStyle::REGULAR)
+                        .build(p)
+                        .key("share-stop")
+                        .on_press(move |s: &mut State, tx: &mut Tx| {
+                            s.stop_remote_share(&stop_id);
+                            tx.instant();
+                        }),
+                )
+        }
         RemoteShareStatus::PendingApproval {
             scope,
             guest_hint,
@@ -851,7 +924,9 @@ pub(super) fn share_modal(s: &State, device: &DeviceInfo, p: Palette) -> El {
                         ),
                 )
                 .child(
-                    text(if is_p2p {
+                    text(if is_p2p && device_farm_p2p::is_serverless_p2p_url(relay_url) {
+                        "Streaming directly over encrypted QUIC. If the connection drops, generate a new code to reconnect."
+                    } else if is_p2p {
                         "Streaming directly over hole-punched QUIC with certificate pinning. If the direct link drops, OpenDevice falls back automatically to the E2EE relay."
                     } else {
                         "Live screen and input are end-to-end encrypted. You can keep using the device locally or disconnect the guest at any time."

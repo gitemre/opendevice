@@ -211,7 +211,7 @@ fn agent_error_response(error: AgentError) -> Response {
             StatusCode::NOT_IMPLEMENTED,
             &format!("unsupported: {feature}"),
         ),
-        AgentError::Internal(_) => {
+        AgentError::IosDisplayUnavailable(_) | AgentError::IosDdi(_) | AgentError::Internal(_) => {
             error_response(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
         }
     }

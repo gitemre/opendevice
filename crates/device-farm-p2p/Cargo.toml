@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 device-farm-protocol = { workspace = true }
 tokio = { workspace = true }
+futures-util = "0.3"
 quinn = { workspace = true }
 rcgen = { workspace = true }
 rustls = { workspace = true }

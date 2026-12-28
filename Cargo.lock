@@ -609,7 +609,7 @@ checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 
 [[package]]
 name = "dev-tools"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc",
  "ureq",
@@ -617,7 +617,7 @@ dependencies = [
 
 [[package]]
 name = "device-agent-android"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "device-farm-protocol",
@@ -636,7 +636,7 @@ dependencies = [
 
 [[package]]
 name = "device-farm-agent"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "apple-cf",
@@ -674,10 +674,11 @@ dependencies = [
 
 [[package]]
 name = "device-farm-p2p"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes-gcm",
  "device-farm-protocol",
+ "futures-util",
  "hex",
  "hmac",
  "igd-next",
@@ -696,7 +697,7 @@ dependencies = [
 
 [[package]]
 name = "device-farm-protocol"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bytes",
  "serde",
@@ -705,7 +706,7 @@ dependencies = [
 
 [[package]]
 name = "device-farm-security"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes-gcm",
  "data-encoding",
@@ -723,7 +724,7 @@ dependencies = [
 
 [[package]]
 name = "device-log-util"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "device-farm-protocol",
  "serde_json",
@@ -889,7 +890,7 @@ dependencies = [
 
 [[package]]
 name = "farm-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -908,7 +909,7 @@ dependencies = [
 
 [[package]]
 name = "farm-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "device-farm-protocol",
  "device-farm-security",
@@ -921,7 +922,7 @@ dependencies = [
 
 [[package]]
 name = "farm-relay"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -941,7 +942,7 @@ dependencies = [
 
 [[package]]
 name = "farm-server"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -969,7 +970,7 @@ dependencies = [
 
 [[package]]
 name = "farm-wall"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "apple-cf",
  "axum",
@@ -984,6 +985,7 @@ dependencies = [
  "futures-util",
  "hex",
  "hmac",
+ "mainline",
  "openh264",
  "rune",
  "rune-theme-opencode",
@@ -1522,12 +1524,14 @@ dependencies = [
  "rustls-rustcrypto",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
  "tracing",
  "uuid",
  "web-time",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]
@@ -3246,6 +3250,7 @@ version = "0.23.49"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f"
 dependencies = [
+ "log",
  "once_cell",
  "ring",
  "rustls-pki-types",
@@ -4051,7 +4056,10 @@ dependencies = [
  "base64 0.22.1",
  "log",
  "once_cell",
+ "rustls",
+ "rustls-pki-types",
  "url",
+ "webpki-roots 0.26.11",
 ]
 
 [[package]]
@@ -4601,7 +4609,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "libc",

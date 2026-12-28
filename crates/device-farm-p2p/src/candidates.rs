@@ -136,6 +136,10 @@ fn probe_local_ipv4s() -> Vec<Ipv4Addr> {
     out
 }
 
+pub(crate) fn stun_only() -> bool {
+    std::env::var("LDF_P2P_STUN_ONLY").as_deref() == Ok("1")
+}
+
 /// Gathers deduplicated UDP `ip:port` candidates for `socket`:
 /// 1. STUN reflexive public `ip:port` (if reachable)
 /// 2. Local LAN IPv4 interface addresses on `socket`'s bound port
@@ -160,6 +164,12 @@ pub async fn gather_candidates(socket: &UdpSocket, relay_url: Option<&str>) -> V
             stun::query_first_stun(socket, &stun_servers, STUN_DISCOVERY_TIMEOUT).await
     {
         push(reflexive);
+    }
+
+    // Diagnostic mode: never silently take a LAN shortcut when testing the
+    // path through a STUN mapping. A failed STUN lookup yields no candidates.
+    if stun_only() {
+        return out;
     }
 
     if !local_addr.ip().is_unspecified() && !local_addr.ip().is_loopback() {

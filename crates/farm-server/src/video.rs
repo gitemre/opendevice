@@ -239,6 +239,7 @@ impl StreamMetrics {
 /// Broadcast fanout + cache, guarded as one unit.
 pub struct VideoState {
     gop: GopCache,
+    capture_error: Option<Frame>,
     tx: broadcast::Sender<Frame>,
 }
 
@@ -247,19 +248,36 @@ impl VideoState {
         let (tx, _) = broadcast::channel(channel_capacity);
         Self {
             gop: GopCache::default(),
+            capture_error: None,
             tx,
         }
     }
 
     /// Update the GOP cache and fan out to current viewers atomically.
     pub fn publish(&mut self, frame: Frame) {
+        if matches!(frame, Frame::VideoNal(_)) {
+            self.capture_error = None;
+        } else if matches!(
+            frame.decode_control(),
+            Some(
+                device_farm_protocol::ControlMsg::PreparingDisplay
+                    | device_farm_protocol::ControlMsg::CaptureUnavailable { .. }
+            )
+        ) {
+            self.gop.clear();
+            self.capture_error = Some(frame.clone());
+        }
         self.gop.push(&frame);
         let _ = self.tx.send(frame);
     }
 
     /// Snapshot the cache and subscribe for live frames in one locked step.
     pub fn snapshot_and_subscribe(&mut self) -> (Vec<Frame>, broadcast::Receiver<Frame>) {
-        (self.gop.snapshot(), self.tx.subscribe())
+        let cached = match &self.capture_error {
+            Some(error) => vec![error.clone()],
+            None => self.gop.snapshot(),
+        };
+        (cached, self.tx.subscribe())
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Frame> {
@@ -270,6 +288,7 @@ impl VideoState {
     /// the sender drops the old one; receivers observe `Closed`.
     pub fn shutdown(&mut self) {
         self.gop.clear();
+        self.capture_error = None;
         let (tx, _) = broadcast::channel(1);
         self.tx = tx;
     }
@@ -278,6 +297,38 @@ impl VideoState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_error_replaces_stale_gop_until_video_returns() {
+        let mut video = VideoState::new(8);
+        video.publish(nal(vec![0x65], true));
+        let mut live = video.subscribe();
+        video.publish(Frame::control(
+            device_farm_protocol::ControlMsg::PreparingDisplay,
+        ));
+        assert!(matches!(
+            live.try_recv().unwrap().decode_control(),
+            Some(device_farm_protocol::ControlMsg::PreparingDisplay)
+        ));
+        assert!(matches!(
+            video.snapshot_and_subscribe().0[0].decode_control(),
+            Some(device_farm_protocol::ControlMsg::PreparingDisplay)
+        ));
+        video.publish(Frame::control(
+            device_farm_protocol::ControlMsg::CaptureUnavailable {
+                message: "Call in progress".into(),
+            },
+        ));
+        assert!(live.try_recv().unwrap().decode_control().is_some());
+        let (snapshot, _) = video.snapshot_and_subscribe();
+        assert_eq!(snapshot.len(), 1);
+        assert!(matches!(
+            snapshot[0].decode_control(),
+            Some(device_farm_protocol::ControlMsg::CaptureUnavailable { .. })
+        ));
+        video.publish(nal(vec![0x65], true));
+        assert_eq!(types(&video.snapshot_and_subscribe().0), vec![5]);
+    }
 
     fn nal(data: Vec<u8>, key: bool) -> Frame {
         Frame::video(data, 0, key)

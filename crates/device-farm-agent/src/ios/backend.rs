@@ -40,8 +40,8 @@ use crate::{
             assign_legacy_port, legacy_availability,
         },
         transport::{
-            IosBattery, IosDeviceEntry, IosDeviceInfo, IosDeviceSource, IosDisplay, IosTransport,
-            UsbmuxdSource,
+            DdiStatus, IosBattery, IosDeviceEntry, IosDeviceInfo, IosDeviceSource, IosDisplay,
+            IosTransport, UsbmuxdSource,
         },
         video::{
             DEFAULT_BITRATE_BPS, TARGET_FPS, VIDEO_QUEUE_CAPACITY, VideoPipeline, VideoQueue,
@@ -58,11 +58,63 @@ const INBOUND_QUEUE_CAPACITY: usize = 64;
 const TELEMETRY_INTERVAL_SECS: u64 = 10;
 /// Upper bound for one app command (launch/terminate can take seconds).
 const APP_COMMAND_TIMEOUT: Duration = Duration::from_secs(20);
-/// How many times the session retries starting iOS screen capture before
-/// giving up (each retry rebuilds the CoreDevice tunnel).
-const CAPTURE_ATTEMPTS: u32 = 3;
-/// Pause between capture start attempts.
-const CAPTURE_RETRY_DELAY: Duration = Duration::from_millis(800);
+/// Keep temporary capture restrictions separate from service discovery.
+fn capture_failure(error: &AgentError, attempt: u32) -> (String, Duration) {
+    if let AgentError::IosDdi(reason) = error {
+        return ((*reason).into(), Duration::from_secs(30));
+    }
+    if let AgentError::IosDisplayUnavailable(status) = error {
+        let hint = match status {
+            DdiStatus::Listed { .. } => {
+                "iOS lists a Developer Disk Image (DDI) but no display service. Unlock the iPhone and retry. If this persists, restart the phone."
+            }
+            DdiStatus::NotListed => {
+                "Developer Disk Image (DDI) not mounted. Check Developer Mode, unlock the phone and retry."
+            }
+            DdiStatus::Unknown => {
+                "iOS display service missing. Could not check the Developer Disk Image (DDI). Verify Developer Mode and DDI compatibility."
+            }
+        };
+        return (hint.into(), Duration::from_secs(20));
+    }
+    let error = error.to_string();
+    let lower = error.to_ascii_lowercase();
+    // CoreDevice uses 9022 for several restrictions. Prefer its explicit reason.
+    let restriction = if lower.contains("microphone or camera") {
+        Some(
+            "iOS paused capture because the microphone or camera is in use (9022). Stop using it to resume.",
+        )
+    } else if lower.contains("phone or voip call") {
+        Some(
+            "iOS paused screen capture during a phone or VoIP call (9022). End the call to resume.",
+        )
+    } else if error
+        .split(|c: char| !c.is_ascii_digit())
+        .any(|code| code == "9022")
+    {
+        Some(
+            "iOS blocked screen capture (9022). Check for a phone or VoIP call, or an app using the camera or microphone.",
+        )
+    } else {
+        None
+    };
+    if let Some(message) = restriction {
+        return (message.into(), Duration::from_secs(5));
+    }
+    // Give transient tunnel failures two quick retries, then keep polling.
+    let delay = if attempt < 3 {
+        Duration::from_millis(800)
+    } else {
+        Duration::from_secs(10)
+    };
+    let detail: String = error
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(180)
+        .collect();
+    (format!("iOS screen capture failed. {detail}"), delay)
+}
+
 /// After a viewer input, the screen is expected to change. If no video frame
 /// is sent within this window the capture is considered dead (display asleep
 /// or the stream stuck after lock/unlock) and the session ends.
@@ -136,6 +188,11 @@ impl DeviceBackend for IosBackend {
         let (cancel_tx, cancel_rx) = oneshot::channel();
         tokio::spawn(run_session(
             self.transport.clone(),
+            self.descriptor
+                .os_version
+                .as_deref()
+                .and_then(parse_ios_major)
+                .is_some_and(|major| major >= CORE_DEVICE_MIN_MAJOR),
             device_id.to_string(),
             session_id.to_string(),
             outbound_tx,
@@ -376,6 +433,44 @@ struct SessionResources {
     stats_tx: Option<mpsc::Sender<ViewerStats>>,
 }
 
+impl SessionResources {
+    fn start_video(
+        &mut self,
+        display: Arc<dyn IosDisplay>,
+        outbound: &mpsc::Sender<Frame>,
+        video_frames: &Arc<AtomicU64>,
+        info: &StreamInfo,
+        geometry: &ScreenGeometry,
+    ) {
+        let (keyframe_tx, keyframe_rx) = mpsc::channel(1);
+        self.keyframe_tx = Some(keyframe_tx);
+        let (stats_tx, stats_rx) = mpsc::channel(1);
+        self.stats_tx = Some(stats_tx);
+        self.video_task = Some(tokio::spawn(run_video(
+            display,
+            outbound.clone(),
+            keyframe_rx,
+            stats_rx,
+            video_frames.clone(),
+            info.device_id.clone(),
+            info.session_id.clone(),
+            geometry.clone(),
+        )));
+    }
+
+    async fn stop_video(&mut self, display: &mut Option<Arc<dyn IosDisplay>>) {
+        if let Some(task) = self.video_task.take() {
+            task.abort();
+            let _ = task.await;
+        }
+        self.keyframe_tx = None;
+        self.stats_tx = None;
+        if let Some(stream) = display.take() {
+            let _ = tokio::time::timeout(APP_COMMAND_TIMEOUT, stream.stop()).await;
+        }
+    }
+}
+
 impl Drop for SessionResources {
     fn drop(&mut self) {
         for task in [
@@ -454,6 +549,7 @@ impl SessionInput {
 
 async fn run_session(
     transport: Arc<dyn IosTransport>,
+    allow_ddi: bool,
     device_id: String,
     session_id: String,
     outbound: mpsc::Sender<Frame>,
@@ -471,109 +567,58 @@ async fn run_session(
     let mut expected_change: Option<(Instant, u64, bool)> = None;
     let mut display: Option<Arc<dyn IosDisplay>> = None;
 
-    let outcome: Result<(), AgentError> = async {
-        let (screen_width, screen_height) =
-            match tokio::time::timeout(APP_COMMAND_TIMEOUT, transport.screen_size()).await {
-                Ok(Ok(size)) => size,
-                Ok(Err(error)) => {
-                    tracing::warn!(error = %error, "failed to read the iOS screen size");
-                    (0, 0)
-                }
-                Err(_) => {
-                    tracing::warn!("timed out reading the iOS screen size");
-                    (0, 0)
-                }
-            };
-        let codec = stream_codec(hevc_passthrough_enabled());
+    {
+        let size = tokio::select! {
+            _ = &mut cancel_rx => return,
+            result = tokio::time::timeout(APP_COMMAND_TIMEOUT, transport.screen_size()) => result,
+        };
+        let (screen_width, screen_height) = match size {
+            Ok(Ok(size)) => size,
+            Ok(Err(error)) => {
+                tracing::warn!(error = %error, "failed to read the iOS screen size");
+                (0, 0)
+            }
+            Err(_) => {
+                tracing::warn!("timed out reading the iOS screen size");
+                (0, 0)
+            }
+        };
         let stream_info = StreamInfo {
             device_id: device_id.clone(),
             session_id: session_id.clone(),
             screen_width,
             screen_height,
-            codec: codec.clone(),
+            codec: stream_codec(hevc_passthrough_enabled()),
         };
         // Shared with the video task (writes on rotation) and the input
         // worker (reads for coordinate mapping).
         let geometry = ScreenGeometry::new(screen_width, screen_height);
-        if outbound.send(Frame::StreamInfo(stream_info)).await.is_err() {
-            return Ok(());
-        }
-
-        // One display media stream per session serves both video capture and
-        // HID input; the device silently drops HID events without it.
-        //
-        // The CoreDevice tunnel is occasionally unresponsive for a while (for
-        // example right after a lock/unlock cycle), and a single failed
-        // attempt would leave the session without capture. Each attempt drops
-        // the stale tunnel on failure (`open_display_session` resets the RSD
-        // slot), so retrying with a fresh one is the cheapest recovery.
-        let mut last_error = String::new();
-        for attempt in 1..=CAPTURE_ATTEMPTS {
-            if attempt > 1 {
-                tokio::time::sleep(CAPTURE_RETRY_DELAY).await;
-            }
-            match tokio::time::timeout(APP_COMMAND_TIMEOUT, transport.open_display()).await {
-                Ok(Ok(opened)) => {
-                    display = Some(opened);
-                    break;
-                }
-                Ok(Err(error)) => last_error = error.to_string(),
-                Err(_) => last_error = "timed out".to_string(),
-            }
-            tracing::info!(attempt, error = %last_error, "iOS capture start failed; retrying");
-        }
-        if display.is_none() {
-            warn(
-                &outbound,
-                format!("screen capture is unavailable for this session: {last_error}"),
-            );
-        }
-        if display.is_some()
-            && (screen_width == 0 || screen_height == 0)
-            && let Ok(Ok((width, height))) =
-                tokio::time::timeout(APP_COMMAND_TIMEOUT, transport.screen_size()).await
-            && width > 0
-            && height > 0
+        if outbound
+            .send(Frame::StreamInfo(stream_info.clone()))
+            .await
+            .is_err()
         {
-            // The first size query failed; correct the 0x0 StreamInfo now that
-            // the tunnel is known to work, so the viewer can map input.
-            geometry.set(width, height);
-            let corrected = StreamInfo {
-                device_id: device_id.clone(),
-                session_id: session_id.clone(),
-                screen_width: width,
-                screen_height: height,
-                codec,
-            };
-            if outbound.send(Frame::StreamInfo(corrected)).await.is_err() {
-                return Ok(());
-            }
-        }
-        if let Some(display) = &display {
-            let (keyframe_tx, keyframe_rx) = mpsc::channel(1);
-            resources.keyframe_tx = Some(keyframe_tx);
-            let (stats_tx, stats_rx) = mpsc::channel(1);
-            resources.stats_tx = Some(stats_tx);
-            resources.video_task = Some(tokio::spawn(run_video(
-                display.clone(),
-                outbound.clone(),
-                keyframe_rx,
-                stats_rx,
-                video_frames.clone(),
-                device_id.clone(),
-                session_id.clone(),
-                geometry.clone(),
-            )));
+            return;
         }
 
-        match transport.syslog().await {
-            Ok(lines) => {
-                resources.log_task = Some(tokio::spawn(forward_logs(lines, outbound.clone())));
+        let mut retry_at = tokio::time::Instant::now();
+        let mut earliest_retry = retry_at;
+        let mut prepared = false;
+        let mut attempt = 0u32;
+        let mut first_frame_deadline = None;
+
+        let log_transport = transport.clone();
+        let log_outbound = outbound.clone();
+        resources.log_task = Some(tokio::spawn(async move {
+            match log_transport.syslog().await {
+                Ok(lines) => {
+                    forward_logs(lines, log_outbound).await;
+                }
+                Err(error) => {
+                    tracing::warn!(error = %error, "iOS syslog is unavailable for this session");
+                }
             }
-            Err(error) => {
-                tracing::warn!(error = %error, "iOS syslog is unavailable for this session");
-            }
-        }
+        }));
         resources.telemetry_task = Some(tokio::spawn(poll_telemetry(
             transport.clone(),
             device_id.clone(),
@@ -584,25 +629,128 @@ async fn run_session(
         loop {
             enum Wake {
                 Frame(Frame),
+                OpenDisplay,
                 Watchdog,
                 EdgeHold,
             }
             let edge_hold_deadline = input.hid.as_ref().and_then(IosInput::edge_hold_deadline);
-            let wake = tokio::select! {
-                _ = &mut cancel_rx => break,
-                _ = watchdog.tick() => Wake::Watchdog,
-                _ = async {
-                    match edge_hold_deadline {
-                        Some(deadline) => tokio::time::sleep_until(deadline).await,
-                        None => std::future::pending::<()>().await,
-                    }
-                } => Wake::EdgeHold,
-                frame = inbound.recv() => match frame {
-                    Some(frame) => Wake::Frame(frame),
-                    None => break,
-                },
+            let wake = if display.is_none() && tokio::time::Instant::now() >= retry_at {
+                Wake::OpenDisplay
+            } else {
+                tokio::select! {
+                    _ = tokio::time::sleep_until(retry_at), if display.is_none() => Wake::OpenDisplay,
+                    _ = &mut cancel_rx => break,
+                    _ = watchdog.tick() => Wake::Watchdog,
+                    _ = async {
+                        match edge_hold_deadline {
+                            Some(deadline) => tokio::time::sleep_until(deadline).await,
+                            None => std::future::pending::<()>().await,
+                        }
+                    } => Wake::EdgeHold,
+                    frame = inbound.recv() => match frame {
+                        Some(frame) => Wake::Frame(frame),
+                        None => break,
+                    },
+                }
             };
             match wake {
+                Wake::OpenDisplay => {
+                    attempt = attempt.saturating_add(1);
+                    let result = tokio::select! {
+                        _ = &mut cancel_rx => break,
+                        result = tokio::time::timeout(APP_COMMAND_TIMEOUT, transport.open_display()) => result,
+                    };
+                    let error = match result {
+                        Ok(Ok(opened)) => {
+                            display = Some(opened.clone());
+                            prepared = false;
+                            attempt = 0;
+                            input = SessionInput::default();
+                            let (w, h) = geometry.get();
+                            if (w == 0 || h == 0)
+                                && let Ok(Ok((width, height))) = tokio::time::timeout(
+                                    APP_COMMAND_TIMEOUT,
+                                    transport.screen_size(),
+                                )
+                                .await
+                                && width > 0
+                                && height > 0
+                            {
+                                geometry.set(width, height);
+                                let corrected = StreamInfo {
+                                    screen_width: width,
+                                    screen_height: height,
+                                    ..stream_info.clone()
+                                };
+                                if outbound.send(Frame::StreamInfo(corrected)).await.is_err() {
+                                    break;
+                                }
+                            }
+                            resources.start_video(
+                                opened,
+                                &outbound,
+                                &video_frames,
+                                &stream_info,
+                                &geometry,
+                            );
+                            // A delayed first tick must not tear down a new display
+                            // before the viewer has received its queued frames.
+                            watchdog.reset();
+                            first_frame_deadline = Some(Instant::now() + VIDEO_STALL_TIMEOUT);
+                            continue;
+                        }
+                        Ok(Err(error)) => error,
+                        Err(_) => AgentError::Internal("Opening the display timed out.".into()),
+                    };
+                    // A working display (including an iOS call restriction) never
+                    // enters setup. Do not re-install while services are starting.
+                    let error = if allow_ddi
+                        && !prepared
+                        && matches!(
+                            error,
+                            AgentError::IosDisplayUnavailable(
+                                DdiStatus::NotListed | DdiStatus::Listed { .. }
+                            )
+                        )
+                        && let Some(setup) = transport.prepare_display()
+                    {
+                        if outbound
+                            .send(Frame::control(ControlMsg::PreparingDisplay))
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+                        match tokio::select! {
+                            _ = &mut cancel_rx => break,
+                            result = setup => result,
+                        } {
+                            Ok(()) => {
+                                prepared = true;
+                                attempt = 0;
+                                retry_at = tokio::time::Instant::now() + Duration::from_secs(1);
+                                continue;
+                            }
+                            Err(error) => error,
+                        }
+                    } else {
+                        error
+                    };
+                    let (message, delay) = capture_failure(&error, attempt);
+                    tracing::warn!(%device_id, attempt, %error, ?delay, "iOS capture start failed");
+                    let warning = format!("screen capture is unavailable: {message}");
+                    if outbound
+                        .send(Frame::control(ControlMsg::CaptureUnavailable { message }))
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
+                    warn(&outbound, warning);
+                    let now = tokio::time::Instant::now();
+                    retry_at = now + delay;
+                    earliest_retry = now + Duration::from_secs(2);
+                }
                 Wake::EdgeHold => {
                     if let Some(ios_input) = input.hid.as_mut() {
                         let warning = ios_input.poll_edge_hold().await;
@@ -626,6 +774,32 @@ async fn run_session(
                     }
                 }
                 Wake::Watchdog => {
+                    if video_frames.load(Ordering::Relaxed) > 0 {
+                        first_frame_deadline = None;
+                    }
+                    if resources
+                        .video_task
+                        .as_ref()
+                        .is_some_and(JoinHandle::is_finished)
+                        || first_frame_deadline.is_some_and(|deadline| Instant::now() >= deadline)
+                    {
+                        input.close().await;
+                        resources.stop_video(&mut display).await;
+                        video_frames.store(0, Ordering::Relaxed);
+                        first_frame_deadline = None;
+                        expected_change = None;
+                        let message = "The iOS display stopped sending video. Unlock the device and check USB.".to_owned();
+                        tracing::warn!(%device_id, %message);
+                        if outbound
+                            .send(Frame::control(ControlMsg::CaptureUnavailable { message }))
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+                        earliest_retry = tokio::time::Instant::now();
+                        retry_at = earliest_retry + Duration::from_secs(5);
+                    }
                     if let Some((at, seen, asked)) = expected_change {
                         if video_frames.load(Ordering::Relaxed) > seen {
                             // The screen changed: the capture is alive again.
@@ -645,6 +819,12 @@ async fn run_session(
                     }
                 }
                 Wake::Frame(frame) => {
+                    // A viewer can ask for a fresh picture before a display exists.
+                    // Coalesce requests from multiple viewers and the stall watchdog.
+                    if display.is_none() && matches!(frame, Frame::KeyframeReq) {
+                        retry_at = retry_at.min(earliest_retry.max(tokio::time::Instant::now()));
+                        continue;
+                    }
                     let is_input = matches!(
                         &frame,
                         Frame::InputEvent(_) | Frame::KeyEvent(_) | Frame::TextInput(_)
@@ -662,29 +842,17 @@ async fn run_session(
                         &install_lock,
                     )
                     .await;
-                    if is_input {
+                    if is_input && display.is_some() {
                         expected_change =
                             Some((Instant::now(), video_frames.load(Ordering::Relaxed), false));
                     }
                 }
             }
         }
-        Ok(())
     }
-    .await;
 
     input.close().await;
-    if let Err(error) = outcome {
-        tracing::warn!(error = %error, "iOS session failed");
-    }
-    // The video task holds the display; stop it before the display itself.
-    if let Some(task) = resources.video_task.take() {
-        task.abort();
-        let _ = task.await;
-    }
-    if let Some(display) = display {
-        let _ = display.stop().await;
-    }
+    resources.stop_video(&mut display).await;
     if let Some(task) = resources.log_task.take() {
         task.abort();
         let _ = task.await;

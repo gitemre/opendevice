@@ -23,7 +23,13 @@ pub(super) fn stage_canvas(
         .controls
         .get(&d.id)
         .is_some_and(|c| matches!(c.prompt, ControlPrompt::Disconnect));
-    let has_error = preview.is_some_and(|pr| pr.state.decode_error.is_some());
+    let has_error = preview.is_some_and(|pr| {
+        pr.state.decode_error.is_some()
+            || matches!(
+                pr.state.status,
+                PreviewStatus::CaptureUnavailable(_) | PreviewStatus::Ended(_)
+            )
+    });
     let flash = preview.is_some_and(|pr| pr.state.autotap_flash);
 
     // Reserve exact vertical space for padding, dock, and optional bars so the
@@ -201,7 +207,9 @@ fn build_frameless_screen(
     p: Palette,
 ) -> El {
     let screen = match preview.and_then(|pr| pr.surface.as_ref()) {
-        Some(surface) if !has_error => {
+        Some(surface)
+            if !has_error && preview.is_some_and(|pr| pr.state.status == PreviewStatus::Live) =>
+        {
             let content = preview
                 .and_then(|pr| pr.state.screen)
                 .filter(|&(w, h)| w > 0 && h > 0)
@@ -283,6 +291,46 @@ fn build_frameless_screen(
                         .align(rune::Align::Center)
                         .wrap(),
                 );
+            }
+            if preview.is_some_and(|pr| matches!(pr.state.status, PreviewStatus::PreparingDisplay))
+            {
+                return el()
+                    .w_full()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .min_h(120.0)
+                    .center()
+                    .role("status")
+                    .child(body);
+            }
+            if preview
+                .is_some_and(|pr| matches!(pr.state.status, PreviewStatus::CaptureUnavailable(_)))
+            {
+                body = body.child(
+                    text("Retrying automatically…")
+                        .font(CAPTION)
+                        .color(p.t.text_secondary),
+                );
+                if !is_relay || input_active {
+                    let id = d.id.clone();
+                    body = body.child(
+                        Button::new(ButtonKind::Primary, "Retry", ButtonStyle::REGULAR)
+                            .build(p)
+                            .key(format!("retry-capture-{id}"))
+                            .on_press(move |s: &mut State, tx: &mut Tx| {
+                                s.previews.retry_capture(&id);
+                                tx.instant();
+                            }),
+                    );
+                }
+                return el()
+                    .w_full()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .min_h(120.0)
+                    .center()
+                    .role("alert")
+                    .child(body);
             }
             if let Some(err) = preview.and_then(|pr| pr.state.decode_error.clone()) {
                 body = body.child(
@@ -417,6 +465,7 @@ pub(super) fn stage_toolbar_actions(
                 ("Direct P2P", Some(p.accent(4)), true)
             }
             RemoteShareStatus::Active { .. } => ("Guest Live", Some(p.accent(4)), true),
+            RemoteShareStatus::ConnectingPeer => ("Connecting…", Some(p.accent(3)), true),
             RemoteShareStatus::Connecting { .. } => ("Sharing…", Some(p.accent(3)), true),
             RemoteShareStatus::Idle | RemoteShareStatus::Error { .. } => {
                 ("Share", None, s.share_open)
@@ -625,7 +674,13 @@ pub(super) fn stage_toolbar_actions(
                         tx.instant();
                     }),
             );
-    } else {
+    } else if !s.preview_states.get(&d.id).is_some_and(|pr| {
+        matches!(
+            pr.state.status,
+            PreviewStatus::PreparingDisplay | PreviewStatus::CaptureUnavailable(_)
+        )
+    }) {
+        // A working control socket does not mean video is live.
         actions = actions.child(control_status_badge(d, control, p));
     }
 
@@ -935,7 +990,9 @@ fn compact_stream_label(preview: Option<&TilePreview>) -> String {
     match &preview.state.status {
         PreviewStatus::Connecting(None) => "Connecting…".to_string(),
         PreviewStatus::Connecting(Some(err)) => format!("Reconnecting · {err}"),
+        PreviewStatus::PreparingDisplay => "Preparing iPhone…".to_string(),
         PreviewStatus::Waiting => "Waiting for video…".to_string(),
+        PreviewStatus::CaptureUnavailable(_) => "Capture unavailable".to_string(),
         PreviewStatus::Ended(reason) => format!("Ended · {reason}"),
         PreviewStatus::Live => {
             let frames = if preview.state.decoded >= 10_000 {
@@ -1359,6 +1416,14 @@ fn screen_hint(
             "Opening live video stream".to_string(),
         ),
         PreviewStatus::Connecting(Some(err)) => ("Reconnecting…".to_string(), err.clone()),
+        PreviewStatus::PreparingDisplay => (
+            "Preparing iPhone…".to_string(),
+            "Setting up the Developer Disk Image. Keep the iPhone unlocked and connected to USB."
+                .to_string(),
+        ),
+        PreviewStatus::CaptureUnavailable(message) => {
+            ("Screen unavailable".to_string(), message.clone())
+        }
         PreviewStatus::Waiting => (
             "Waiting for video…".to_string(),
             "Stream connected".to_string(),

@@ -35,7 +35,7 @@ pub fn run(args: &[String]) -> anyhow::Result<i32> {
 
     let skip_build = args.iter().any(|a| a == "--skip-build");
     let root = util::workspace_root();
-    let version = workspace_version(&root).unwrap_or_else(|| "0.1.0".to_string());
+    let version = workspace_version(&root).unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
     let stage = root.join("target/opendevice-windows");
     let zip = root.join("target/OpenDevice-windows-x64.zip");
 

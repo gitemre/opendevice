@@ -21,7 +21,8 @@ use std::time::{Duration, Instant};
 
 use device_farm_p2p::{
     DhtNode, GuestAnswer, P2pLink, P2pSession, SERVERLESS_APPROVAL_TIMEOUT, SERVERLESS_P2P_URL,
-    dht::{derive_punch_auth_key, random_nonce_hex},
+    SERVERLESS_PUNCH_TIMEOUT,
+    dht::{HostNotice, derive_punch_auth_key, random_nonce_hex},
     is_serverless_p2p_url,
 };
 use device_farm_protocol::frame::VideoNal;
@@ -175,8 +176,9 @@ impl RelayTarget {
         {
             return Self::from_short_code(SERVERLESS_P2P_URL, rest);
         }
-        let parsed = device_farm_protocol::wan::parse_invite_link(trimmed)
-            .ok_or_else(|| "invalid invite link (expected od://p2p/… or ldf://pair?…)".to_string())?;
+        let parsed = device_farm_protocol::wan::parse_invite_link(trimmed).ok_or_else(|| {
+            "invalid invite link (expected od://p2p/… or ldf://pair?…)".to_string()
+        })?;
         Self::from_fields(&parsed.relay_url, &parsed.device_id, &parsed.code)
     }
 }
@@ -318,19 +320,13 @@ pub async fn run_with_video_sink(
 ) {
     if is_serverless_p2p_url(&target.relay_url) {
         let code = std::mem::take(&mut target.code);
-        let reason = match run_serverless_p2p(
-            &code,
-            &events,
-            input,
-            stats,
-            metrics,
-            video_sink.as_ref(),
-        )
-        .await
-        {
-            Ok(reason) => reason,
-            Err(err) => err,
-        };
+        let reason =
+            match run_serverless_p2p(&code, &events, input, stats, metrics, video_sink.as_ref())
+                .await
+            {
+                Ok(reason) => reason,
+                Err(err) => err,
+            };
         let _ = events
             .send(RelayEvent::Status(RelayStatus::Ended(reason)))
             .await;
@@ -402,7 +398,10 @@ async fn run_serverless_p2p(
             }
         }
         if tokio::time::Instant::now() >= lookup_deadline {
-            return Err("code not found or expired — ask the host to generate a new 9-digit code".to_string());
+            return Err(
+                "code not found or expired — ask the host to generate a new 9-digit code"
+                    .to_string(),
+            );
         }
         tokio::time::sleep(Duration::from_millis(1_000)).await;
     };
@@ -439,16 +438,29 @@ async fn run_serverless_p2p(
     dht.publish_guest_answer(&canonical, &answer).await?;
 
     let auth_key = derive_punch_auth_key(&canonical, &offer.n, &guest_nonce)?;
-    // Wait up to SERVERLESS_APPROVAL_TIMEOUT (60s) so the Host has time to
-    // review and click Accept on the incoming connection confirmation prompt.
-    let mut link = session
-        .upgrade_as_guest_with_timeout(&offer.c, &offer.fp, auth_key, SERVERLESS_APPROVAL_TIMEOUT)
-        .await
-        .map_err(|err| {
-            format!(
-                "Direct P2P connection failed or was declined by host ({err}). If both networks block UDP, use a Custom Relay Server."
-            )
-        })?;
+    // Our clock starts before DHT pickup and the Host's approval window.
+    let punch_timeout =
+        SERVERLESS_APPROVAL_TIMEOUT + SERVERLESS_PUNCH_TIMEOUT + Duration::from_secs(15);
+    let notices = dht.notices(&canonical, &answer)?;
+    let mut link = tokio::select! {
+        _ = notices.wait_for_silence(), if offer.heartbeats => {
+            return Err("Lost contact with the host. Check both internet connections and ask for a new code.".into());
+        }
+        result = session.upgrade_as_guest_with_timeout(&offer.c, &offer.fp, auth_key, punch_timeout) => {
+            result.map_err(|err| format!(
+                "Direct P2P failed or was declined ({err}). Check VPN/WARP and UDP on both networks. Ask for a new code or use a Custom Relay Server."
+            ))?
+        }
+        notice = notices.wait() => {
+            return Err(match notice {
+                HostNotice::Declined => "The host declined your connection request.",
+                HostNotice::Cancelled => "The host cancelled the connection.",
+                HostNotice::ApprovalExpired => "The host did not respond in time. Ask for a new code.",
+                HostNotice::UdpTimeout => "UDP hole-punching timed out on the host. Check VPN/WARP and UDP on both networks. Ask for a new code or use a Custom Relay Server.",
+                HostNotice::ConnectionFailed => "The host could not establish Direct P2P. Ask for a new code or use a Custom Relay Server.",
+            }.to_string());
+        }
+    };
 
     status(events, RelayStatus::Active(scope)).await;
     let _ = events.try_send(RelayEvent::Transport(RelayTransport::DirectP2p));
@@ -649,7 +661,6 @@ async fn handshake(
 
     let auth_key = keys.auth;
     let channel = EncryptedChannel::new_browser(&keys);
-    status(events, RelayStatus::Active(scope)).await;
     Ok((ws, channel, scope, auth_key))
 }
 
@@ -719,6 +730,10 @@ async fn stream(
     let (mut sink, mut stream) = ws.split();
     let channel = Arc::new(Mutex::new(channel));
     let sealer = InputSealer::new(Arc::clone(&channel), scope, stats);
+    // BrowserFinish authenticates the guest before the host approves. The
+    // relay consumes SessionActive itself, so wait for the first authenticated
+    // frame from the host before enabling control in the viewer.
+    let mut active = false;
     // Once the wall drops its sender the branch is disabled; a closed channel
     // would otherwise be ready forever and spin the loop.
     let mut input_open = true;
@@ -845,6 +860,10 @@ async fn stream(
                         .open(&envelope)
                         .map_err(|err| format!("channel: {err}"))?;
                     if let Some(frame) = Frame::decode(&plaintext) {
+                        if !active {
+                            active = true;
+                            status(events, RelayStatus::Active(scope)).await;
+                        }
                         if let Frame::ControlFrame(ref payload) = frame {
                             match serde_json::from_slice::<ControlMsg>(&payload.json) {
                                 Ok(ControlMsg::P2pOffer { candidates, cert_sha256 }) => {
@@ -941,7 +960,7 @@ async fn stream(
                     input_open = false;
                     continue;
                 };
-                if !sealer.scope.allows_input() {
+                if !active || !sealer.scope.allows_input() {
                     sealer.stats.record_drop();
                     continue;
                 }
@@ -1054,6 +1073,16 @@ fn dispatch_inbound_frame(
     last_recovery_req: &mut Option<Instant>,
     event_drops: &mut u64,
 ) -> bool {
+    // While capture is unavailable the agent schedules retries. Avoid
+    // overriding its backoff with automatic two-second keyframe requests.
+    if matches!(frame, Frame::ControlFrame(_))
+        && matches!(
+            frame.decode_control(),
+            Some(ControlMsg::PreparingDisplay | ControlMsg::CaptureUnavailable { .. })
+        )
+    {
+        *next_request = tokio::time::Instant::now() + Duration::from_secs(30);
+    }
     if let Some(video_sink) = video_sink {
         match &frame {
             Frame::StreamInfo(info) => {

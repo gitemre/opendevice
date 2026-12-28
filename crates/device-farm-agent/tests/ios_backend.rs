@@ -9,8 +9,8 @@ use std::{sync::Arc, time::Duration};
 use device_farm_agent::{
     DeviceBackend,
     ios::{
-        HidRequest, IosBackend, IosButton, IosCall, IosConfig, IosDeviceEntry, IosDeviceInfo,
-        IosDeviceSource, MockTransport, TransportFuture, discover, discover_from,
+        DdiStatus, HidRequest, IosBackend, IosButton, IosCall, IosConfig, IosDeviceEntry,
+        IosDeviceInfo, IosDeviceSource, MockTransport, TransportFuture, discover, discover_from,
         normalized_to_hid_in,
     },
 };
@@ -54,6 +54,22 @@ async fn next_frame(outbound: &mut mpsc::Receiver<Frame>) -> Frame {
         .await
         .expect("timed out waiting for frame")
         .expect("outbound channel closed")
+}
+
+async fn next_capture_error(outbound: &mut mpsc::Receiver<Frame>) -> String {
+    for _ in 0..64 {
+        let frame = next_frame(outbound).await;
+        assert!(
+            !matches!(frame, Frame::VideoNal(_)),
+            "unexpected video during capture failure"
+        );
+        if let Some(device_farm_protocol::ControlMsg::CaptureUnavailable { message }) =
+            frame.decode_control()
+        {
+            return message;
+        }
+    }
+    panic!("no capture error received");
 }
 
 /// Reads frames until a [`Frame::DeviceLog`] containing `needle` arrives.
@@ -431,6 +447,12 @@ async fn cancel_stops_the_session() {
     let mut session = backend.start_session("dev", "sess");
     next_frame(&mut session.outbound).await;
 
+    // Battery polling starts immediately. Drain its first sample so a
+    // previously queued frame cannot be mistaken for a still-running session.
+    assert!(matches!(
+        next_frame(&mut session.outbound).await,
+        Frame::TelemetryFrame(_)
+    ));
     session.cancel.send(()).unwrap();
     let result = tokio::time::timeout(Duration::from_secs(1), session.outbound.recv())
         .await
@@ -934,4 +956,227 @@ async fn rotation_is_detected_when_the_startup_size_is_unknown() {
         "the first picture defines the geometry and the next one rotates it"
     );
     session.cancel.send(()).unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn call_ends_and_capture_and_hid_recover_without_reconnecting() {
+    let mock = MockTransport::new()
+        .with_screen_size(48, 64)
+        .with_hevc_units(vec![PORTRAIT_HEVC.to_vec(); 3])
+        .fail_display("CoreDevice error 9022");
+    let backend = IosBackend::new(Arc::new(mock.clone())).await.unwrap();
+    let mut session = backend.start_session("dev", "sess");
+    for attempt in 1..=4 {
+        let message = next_capture_error(&mut session.outbound).await;
+        assert!(message.contains("VoIP") && message.contains("9022") && message.contains("camera"));
+        assert_eq!(
+            mock.calls()
+                .iter()
+                .filter(|c| **c == IosCall::OpenDisplay)
+                .count(),
+            attempt
+        );
+        if attempt < 4 {
+            tokio::time::advance(Duration::from_secs(5)).await;
+        }
+    }
+    session.inbound.send(Frame::tap(0.5, 0.5)).await.unwrap();
+    next_log_containing(&mut session.outbound, "input is unavailable").await;
+    mock.restore_display();
+    tokio::time::advance(Duration::from_secs(5)).await;
+    // A timer becoming ready and a queued tap can race. The user can only
+    // click the device once the first picture replaces the error card.
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while let Some(frame) = session.outbound.recv().await {
+            if matches!(frame, Frame::VideoNal(_)) {
+                return;
+            }
+        }
+        panic!("session closed before video resumed");
+    })
+    .await
+    .expect("no video after call ended");
+    session.inbound.send(Frame::tap(0.5, 0.5)).await.unwrap();
+    wait_hid(&mock, &mut session.outbound, 1).await;
+    session.cancel.send(()).unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn missing_display_hints_at_ddi_and_manual_retry_shortens_backoff() {
+    let mock = MockTransport::new().missing_display_service(DdiStatus::NotListed);
+    let backend = IosBackend::new(Arc::new(mock.clone())).await.unwrap();
+    let mut session = backend.start_session("dev", "sess");
+    let message = next_capture_error(&mut session.outbound).await;
+    assert!(message.contains("Developer Disk Image") && message.contains("mount"));
+    mock.restore_display();
+    tokio::time::advance(Duration::from_secs(3)).await;
+    session.inbound.send(Frame::KeyframeReq).await.unwrap();
+    session.inbound.send(Frame::tap(0.5, 0.5)).await.unwrap();
+    wait_hid(&mock, &mut session.outbound, 1).await;
+    session.cancel.send(()).unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn valid_geometry_then_listed_ddi_then_call_then_video_in_one_session() {
+    let mock = MockTransport::new()
+        .with_screen_size(48, 64)
+        .with_hevc_units(vec![PORTRAIT_HEVC.to_vec(); 3])
+        .missing_display_service(DdiStatus::Listed {
+            version: "old".into(),
+        });
+    let backend = IosBackend::new(Arc::new(mock.clone())).await.unwrap();
+    let mut session = backend.start_session("dev", "sess");
+    let Frame::StreamInfo(info) = next_frame(&mut session.outbound).await else {
+        panic!("expected initial geometry");
+    };
+    assert_eq!((info.screen_width, info.screen_height), (48, 64));
+    let message = next_capture_error(&mut session.outbound).await;
+    assert!(
+        message.contains("but no display service") && message.contains("restart the phone"),
+        "{message}"
+    );
+
+    mock.clone()
+        .fail_display("9022: A phone or VoIP call is currently in progress on the device");
+    tokio::time::advance(Duration::from_secs(20)).await;
+    let message = next_capture_error(&mut session.outbound).await;
+    assert!(
+        message.contains("End the call") && !message.contains("DDI"),
+        "{message}"
+    );
+
+    mock.restore_display();
+    tokio::time::advance(Duration::from_secs(5)).await;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !matches!(next_frame(&mut session.outbound).await, Frame::VideoNal(_)) {}
+    })
+    .await
+    .expect("no video after both restrictions cleared");
+    session.cancel.send(()).unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn camera_or_microphone_restriction_is_not_reported_as_a_call() {
+    let mock = MockTransport::new().fail_display(
+        "CoreDevice code Integer(9022), NSLocalizedDescription: The device microphone or camera is currently in use.",
+    );
+    let backend = IosBackend::new(Arc::new(mock)).await.unwrap();
+    let mut session = backend.start_session("dev", "sess");
+    let log = next_log_containing(&mut session.outbound, "screen capture is unavailable").await;
+    assert!(
+        log.contains("microphone or camera") && log.contains("9022"),
+        "{log}"
+    );
+    assert!(
+        !log.contains("call") && !log.contains("NSLocalizedDescription"),
+        "{log}"
+    );
+    session.cancel.send(()).unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn failed_ddi_lookup_does_not_claim_the_image_is_absent() {
+    let mock = MockTransport::new().missing_display_service(DdiStatus::Unknown);
+    let backend = IosBackend::new(Arc::new(mock)).await.unwrap();
+    let mut session = backend.start_session("dev", "sess");
+    let message = next_capture_error(&mut session.outbound).await;
+    assert!(
+        message.contains("Could not check") && !message.contains("mount"),
+        "{message}"
+    );
+    session.cancel.send(()).unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn missing_image_is_prepared_once_and_video_starts_without_manual_retry() {
+    let mock = MockTransport::new()
+        .with_screen_size(48, 64)
+        .with_hevc_units(vec![PORTRAIT_HEVC.to_vec(); 3])
+        .missing_display_service(DdiStatus::NotListed)
+        .with_auto_ddi(Ok(()));
+    let backend = IosBackend::new(Arc::new(mock.clone())).await.unwrap();
+    let mut session = backend.start_session("dev", "sess");
+    let mut preparing = false;
+    tokio::time::timeout(Duration::from_secs(4), async {
+        loop {
+            let frame = next_frame(&mut session.outbound).await;
+            if matches!(frame, Frame::VideoNal(_)) {
+                break;
+            }
+            match frame.decode_control() {
+                Some(device_farm_protocol::ControlMsg::PreparingDisplay) => preparing = true,
+                Some(device_farm_protocol::ControlMsg::CaptureUnavailable { message }) => {
+                    panic!("{message}")
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(preparing);
+    assert_eq!(
+        mock.calls()
+            .into_iter()
+            .filter(|call| matches!(call, IosCall::OpenDisplay | IosCall::PrepareDisplay))
+            .collect::<Vec<_>>(),
+        [
+            IosCall::OpenDisplay,
+            IosCall::PrepareDisplay,
+            IosCall::OpenDisplay
+        ]
+    );
+    session.cancel.send(()).unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn ddi_network_failure_is_visible_then_retry_recovers() {
+    let mock = MockTransport::new()
+        .missing_display_service(DdiStatus::NotListed)
+        .with_auto_ddi(Err(device_farm_agent::AgentError::IosDdi(
+            "Check internet access to GitHub.",
+        )));
+    let backend = IosBackend::new(Arc::new(mock.clone())).await.unwrap();
+    let mut session = backend.start_session("dev", "sess");
+    assert!(
+        next_capture_error(&mut session.outbound)
+            .await
+            .contains("GitHub")
+    );
+    mock.clone().with_auto_ddi(Ok(()));
+    tokio::time::advance(Duration::from_secs(3)).await;
+    session.inbound.send(Frame::KeyframeReq).await.unwrap();
+    tokio::task::yield_now().await;
+    assert_eq!(
+        mock.calls()
+            .iter()
+            .filter(|c| **c == IosCall::PrepareDisplay)
+            .count(),
+        2
+    );
+    session.cancel.send(()).unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_automatic_install_for_older_or_unknown_ios_or_a_call() {
+    for (version, call) in [(Some("26.6"), false), (None, false), (Some("27.3"), true)] {
+        let mut mock = MockTransport::new()
+            .with_device_info(IosDeviceInfo {
+                udid: "test".into(),
+                name: "iPhone".into(),
+                model: None,
+                os_version: version.map(str::to_owned),
+            })
+            .with_auto_ddi(Ok(()));
+        mock = if call {
+            mock.fail_display("CoreDevice error 9022")
+        } else {
+            mock.missing_display_service(DdiStatus::NotListed)
+        };
+        let backend = IosBackend::new(Arc::new(mock.clone())).await.unwrap();
+        let mut session = backend.start_session("dev", "sess");
+        next_capture_error(&mut session.outbound).await;
+        assert!(!mock.calls().contains(&IosCall::PrepareDisplay));
+        session.cancel.send(()).unwrap();
+    }
 }

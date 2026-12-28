@@ -124,8 +124,8 @@ fn two_servers_merge_and_the_second_gets_a_server_chip() {
     assert!(
         paths_a
             .iter()
-            .any(|path| path.starts_with("/ws/preview") && path.contains("device_id=stub-alpha")),
-        "server a opens alpha's preview: {paths_a:?}"
+            .any(|path| path.starts_with("/ws/stream") && path.contains("device_id=stub-alpha")),
+        "server a controls the automatically focused alpha: {paths_a:?}"
     );
     assert!(
         paths_b

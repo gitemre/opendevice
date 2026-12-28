@@ -52,7 +52,7 @@ pub fn run(args: &[String]) -> anyhow::Result<i32> {
     };
 
     let root = util::workspace_root();
-    let version = workspace_version(&root).unwrap_or_else(|| "0.1.0".to_string());
+    let version = workspace_version(&root).unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
     let app = root.join("target/OpenDevice.app");
     let dmg = root.join(format!("target/OpenDevice-macos-{arch}.dmg"));
     let zip = root.join(format!("target/OpenDevice-macos-{arch}.zip"));

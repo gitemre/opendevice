@@ -2,7 +2,7 @@
 # Build from repository root:
 #   docker build -f deploy/relay/Dockerfile -t opendevice-relay .
 
-FROM rust:1.88-bookworm AS builder
+FROM rust:1.99.1-bookworm AS builder
 WORKDIR /src
 COPY . .
 RUN cargo build --release --locked -p farm-relay

@@ -793,3 +793,39 @@ mod tests {
         server.shutdown();
     }
 }
+
+#[cfg(test)]
+#[tokio::test]
+async fn p2p_timeout_logs_the_attempted_socket_without_pairing_material() {
+    use device_farm_p2p::P2pSession;
+    let path = std::env::temp_dir().join(format!("od-punch-{}.log", rand::random::<u64>()));
+    let file = std::fs::File::create_new(&path).unwrap();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(file)
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+    // Bound but silent, so there is no reliance on a public STUN server.
+    let silent = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let addr = silent.local_addr().unwrap().to_string();
+    let session = P2pSession::prepare(Some("ws://127.0.0.1:8080"), true)
+        .await
+        .unwrap();
+    let result = session
+        .upgrade_as_host_with_timeout(
+            &[addr.clone(), "invalid-candidate".into()],
+            "private-fingerprint",
+            [11; 32],
+            std::time::Duration::from_millis(100),
+        )
+        .await;
+    assert!(matches!(result, Err(ref err) if err.contains("timed out")));
+    drop(guard);
+    let log = std::fs::read_to_string(&path).unwrap();
+    let _ = std::fs::remove_file(path);
+    assert!(
+        log.contains("UDP hole-punching timed out") && log.contains(&addr),
+        "{log}"
+    );
+    assert!(!log.contains("private-fingerprint") && !log.contains("invalid-candidate"));
+}

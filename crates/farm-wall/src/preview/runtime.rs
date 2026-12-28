@@ -535,6 +535,14 @@ pub(super) fn apply(state: &mut PreviewState, frame: Frame) {
                 state.dev.message = Some(message);
                 apply_dev_values(&mut state.dev, values);
             }
+            Ok(ControlMsg::PreparingDisplay) => {
+                state.decode_error = None;
+                state.status = PreviewStatus::PreparingDisplay;
+            }
+            Ok(ControlMsg::CaptureUnavailable { message }) => {
+                state.decode_error = None;
+                state.status = PreviewStatus::CaptureUnavailable(message);
+            }
             Ok(ControlMsg::EncoderHint(hint)) => state.hint = Some(hint),
             _ => {}
         },

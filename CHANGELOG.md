@@ -4,6 +4,24 @@ All notable changes to **OpenDevice** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [0.1.1] - 2026-12-28
+
+### Added
+- OpenDevice can download, verify, personalize and install the Developer Disk Image automatically for iOS 27+ screen capture. The viewer shows **Preparing iPhone…** during setup.
+- Run `cargo p2p-lab` to test remote sharing on one computer. Run `cargo p2p-check` to check live STUN and DHT access without sharing a device.
+
+### Fixed
+- Direct P2P guests detect silent hosts during approval and setup using encrypted heartbeats. Both peers need the update for early detection.
+- Direct P2P guests stop connecting when they receive the host's encrypted failure, rejection, cancellation or approval timeout notice over the DHT.
+- UDP negotiation stops echoing acknowledgements during the final handshake. Relay viewers wait for an authenticated host frame before enabling control.
+- Source builds now use Rust 1.99.1. The setup instructions include the Android scrcpy-server 3.3.1 download.
+- The iPhone viewer shows capture failures and offers **Retry**. When the display service is missing, OpenDevice checks whether iOS lists a Developer Disk Image. Capture retries automatically and reports call and camera or microphone restrictions separately.
+- Accepting a guest shows **Connecting…** and prevents duplicate approvals. The host refreshes its UDP mapping while waiting, and guests allow time for both approval and connection setup.
+- Direct connection failures include attempted endpoints in local logs. Review logs for private addresses before sharing.
+- The embedded USB agent exits with the desktop app. On macOS, startup also checks for orphaned agents from older builds.
+
 ## [0.1.0] - 2026-12-26
 
 Initial public release of **OpenDevice** — a native, near-zero-latency mobile device hub and remote control application for iOS and Android across macOS, Windows, and Linux.

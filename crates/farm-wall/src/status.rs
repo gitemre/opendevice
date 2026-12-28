@@ -38,7 +38,9 @@ pub(super) fn signal_label(preview: Option<&TilePreview>) -> String {
     let status = match &preview.state.status {
         PreviewStatus::Connecting(None) => "Connecting…".to_string(),
         PreviewStatus::Connecting(Some(err)) => format!("Reconnecting · {err}"),
+        PreviewStatus::PreparingDisplay => "Preparing iPhone…".to_string(),
         PreviewStatus::Waiting => "Waiting for video…".to_string(),
+        PreviewStatus::CaptureUnavailable(_) => "Capture unavailable".to_string(),
         PreviewStatus::Live => format!("Live · {} frames", preview.state.decoded),
         PreviewStatus::Ended(reason) => format!("Ended · {reason}"),
     };
@@ -73,7 +75,9 @@ pub(super) fn relay_label(preview: Option<&TilePreview>) -> String {
     let mut label = match &preview.state.status {
         PreviewStatus::Connecting(None) => "Connecting…".to_string(),
         PreviewStatus::Connecting(Some(err)) => format!("Reconnecting · {err}"),
+        PreviewStatus::PreparingDisplay => "Preparing iPhone…".to_string(),
         PreviewStatus::Waiting => "Waiting for video…".to_string(),
+        PreviewStatus::CaptureUnavailable(_) => "Capture unavailable".to_string(),
         PreviewStatus::Live => format!("Live · {} frames", preview.state.decoded),
         PreviewStatus::Ended(reason) => format!("Ended · {reason}"),
     };

@@ -159,6 +159,34 @@ pub(super) fn scene_focus(s: &mut State) {
     s.focused = Some("pixel-8".into());
 }
 
+/// A connected iPhone waiting for its developer image.
+pub(super) fn scene_preparing_display(s: &mut State) {
+    iphone_capture_status(s, PreviewStatus::PreparingDisplay);
+}
+
+/// A connected iPhone whose display setup failed.
+pub(super) fn scene_capture_error(s: &mut State) {
+    iphone_capture_status(s, PreviewStatus::CaptureUnavailable(
+        "Could not download or verify the Developer Disk Image. Check internet access to GitHub and retry.".into(),
+    ));
+}
+
+fn iphone_capture_status(s: &mut State, status: PreviewStatus) {
+    scene_demo(s);
+    s.focused = Some("iphone-12".into());
+    s.preview_states.insert(
+        "iphone-12".into(),
+        TilePreview {
+            surface: Some(rune::NativeSurface::new()),
+            state: PreviewState {
+                status,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+}
+
 /// Worst case: long server names, many duplicates, a maintenance device.
 pub(super) fn scene_worst_meta(s: &mut State) {
     scene_demo(s);
@@ -274,6 +302,8 @@ pub(super) fn scene_worst_dev(s: &mut State) {
 pub(super) fn scene_worst_pair(s: &mut State) {
     scene_demo(s);
     s.pairing_open = true;
+    s.pairing.show_advanced = true;
+    s.pairing.code = SecretInput::new("AAAABBBBCCCCDDDD");
     s.pairing.relay_url = TextEdit::new(
         "wss://relay.landevicefarm.internal.example.com:8443/very/long/path/for/pairing",
     );

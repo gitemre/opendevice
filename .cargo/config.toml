@@ -1,2 +1,4 @@
 [alias]
 xtask = "run -p xtask --"
+p2p-lab = "test --locked -p farm-wall --lib relay::tests::p2p_lab::local_networks -- --ignored --exact --nocapture"
+p2p-check = "run --locked -p device-farm-p2p --example p2p-check"

@@ -563,6 +563,33 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let options = parse_options(args.into_iter())?;
+    if matches!(options.mode, TargetMode::Lan { .. })
+        && std::env::var("LDF_MANAGED_STDIN").as_deref() == Ok("1")
+    {
+        // Only the embedded launcher owns the write end. EOF is delivered by
+        // the OS even after a crash, SIGKILL or a native event-loop exit.
+        // Use a dedicated thread so a blocked stdin read cannot keep Tokio
+        // alive when discovery fails or the user sends Ctrl-C.
+        let (closed, parent_gone) = tokio::sync::oneshot::channel();
+        std::thread::Builder::new()
+            .name("farm-parent".into())
+            .spawn(move || {
+                let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+                let _ = closed.send(());
+            })?;
+        tokio::select! {
+            result = run_agent(options) => result,
+            _ = parent_gone => {
+                tracing::info!("OpenDevice exited, shutting down its USB agent");
+                Ok(())
+            }
+        }
+    } else {
+        run_agent(options).await
+    }
+}
+
+async fn run_agent(options: Options) -> anyhow::Result<()> {
     let lan_auto_usb = matches!(options.mode, TargetMode::Lan { .. })
         && !options.android
         && !options.ios

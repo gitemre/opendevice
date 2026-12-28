@@ -28,6 +28,7 @@ const PACKET_LEN: usize = 4 + 1 + 12 + 32; // 49 bytes
 
 const SEND_INTERVAL: Duration = Duration::from_millis(100);
 const FINISH_FLUSH: Duration = Duration::from_millis(45);
+pub const TIMEOUT_ERROR: &str = "UDP hole-punching timed out";
 
 fn build_packet(auth_key: &[u8; 32], kind: u8, sender_is_host: bool) -> [u8; PACKET_LEN] {
     let mut nonce = [0u8; 12];
@@ -104,18 +105,26 @@ pub async fn punch(
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
     let mut verified_peer: Option<SocketAddr> = None;
+    let mut sent = 0u64;
+    let mut received = 0u64;
+    let mut last_send_error = None;
     let mut recv_buf = [0u8; 256];
 
     let peer_addr = loop {
         tokio::select! {
             _ = tokio::time::sleep_until(deadline) => {
-                return Err("UDP hole-punching timed out".to_string());
+                tracing::warn!(is_host, ?timeout, sent, received, ?verified_peer, ?last_send_error,
+                    "UDP hole-punching timed out");
+                return Err(TIMEOUT_ERROR.to_string());
             }
             _ = tick.tick() => {
                 let kind = if verified_peer.is_some() { KIND_ACK } else { KIND_PROBE };
                 let pkt = build_packet(auth_key, kind, is_host);
                 for &addr in peer_candidates {
-                    let _ = socket.send_to(&pkt, addr).await;
+                    match socket.send_to(&pkt, addr).await {
+                        Ok(_) => sent += 1,
+                        Err(err) => last_send_error = Some(err.kind()),
+                    }
                 }
                 if let Some(peer) = verified_peer
                     && !peer_candidates.contains(&peer)
@@ -127,6 +136,7 @@ pub async fn punch(
                 let Ok((n, src)) = recv else {
                     continue;
                 };
+                received += 1;
                 let Some(kind) = verify_packet(&recv_buf[..n], auth_key, expect_peer_is_host) else {
                     continue;
                 };
@@ -153,7 +163,9 @@ pub async fn punch(
         while let Ok(Ok((n, src))) =
             tokio::time::timeout_at(step_end, socket.recv_from(&mut recv_buf)).await
         {
-            if verify_packet(&recv_buf[..n], auth_key, expect_peer_is_host).is_some() {
+            // Both peers are flushing at the same time. Answering ACKs here
+            // creates a tight ACK echo loop until the grace period expires.
+            if verify_packet(&recv_buf[..n], auth_key, expect_peer_is_host) == Some(KIND_PROBE) {
                 let ack = build_packet(auth_key, KIND_ACK, is_host);
                 let _ = socket.send_to(&ack, src).await;
             }

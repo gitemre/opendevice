@@ -2,7 +2,7 @@
 ; Built automatically by `cargo xtask package-win` or GitHub Actions (`iscc`).
 
 #ifndef AppVersion
-  #define AppVersion "0.1.1"
+  #define AppVersion "0.1.2"
 #endif
 
 #ifndef StageDir

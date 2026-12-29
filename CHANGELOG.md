@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-29
+
+### Added
+- Open the command palette with **⌘K** on macOS or **Ctrl+K** on Windows and Linux to find device actions and keyboard shortcuts.
+- The **Info** panel shows live frame rate, video bitrate and local decode delay.
+
+### Changed
+- Device Overview, the sidebar, toolbar, inspector and dialogs now use Rune's OpenCode theme with Inter and OpenMono. The layout adapts to narrow windows and keeps device controls within reach.
+
+### Fixed
+- OpenDevice prepares the iPhone touch channel when a control session starts and checks it before the first touch after five seconds of inactivity. Quick taps now keep their minimum contact time even when USB delivery takes longer.
+
 ## [0.1.1] - 2026-12-28
 
 ### Added

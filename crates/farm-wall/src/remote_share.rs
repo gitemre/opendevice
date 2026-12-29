@@ -1,4 +1,4 @@
-//! Global 1-click E2EE remote-sharing client and Apple-style Share modal.
+//! Global 1-click E2EE remote-sharing client and Share modal.
 //!
 //! Talks to the local `farm-server`'s loopback-only `/api/devices/{id}/remote-share`
 //! endpoints on background worker threads so the UI never blocks.
@@ -360,7 +360,7 @@ fn remaining_label(expires_at_ms: u64) -> String {
 
 /// Centered modal for sharing the selected local device globally via E2EE relay.
 pub(super) fn share_modal(s: &State, device: &DeviceInfo, p: Palette) -> El {
-    let t = p.t;
+    let t = &p.c;
     let status = s
         .remote_share_states
         .get(&device.id)
@@ -375,12 +375,11 @@ pub(super) fn share_modal(s: &State, device: &DeviceInfo, p: Palette) -> El {
         .gap(12.0)
         .child(
             el().size(36.0, 36.0)
-                .radius(10.0)
-                .continuous_corners()
-                .fill(p.accent(0).alpha(if p.dark { 0.16 } else { 0.10 }))
-                .border(1.0, p.accent(0).alpha(0.30))
+                .radius(p.radius.lg)
+                .fill(p.c.info.bg)
+                .border(1.0, p.c.info.border)
                 .center()
-                .child(icon(&icons::GLOBE, 17.0).color(p.accent(0))),
+                .child(icon(&icons::GLOBE, 17.0).color(p.c.text_accent)),
         )
         .child(
             col()
@@ -389,14 +388,14 @@ pub(super) fn share_modal(s: &State, device: &DeviceInfo, p: Palette) -> El {
                 .gap(2.0)
                 .child(
                     text(format!("Share {}", device.name))
-                        .font(TITLE_LG)
-                        .color(t.text)
+                        .font(p.ty.body_medium)
+                        .color(t.text_base)
                         .truncate(),
                 )
                 .child(
                     text("Zero-server Direct P2P · 9-digit one-time code (E2EE).")
-                        .font(CAPTION)
-                        .color(t.text_secondary)
+                        .font(p.ty.text_xsmall)
+                        .color(t.text_muted)
                         .truncate(),
                 ),
         )
@@ -415,19 +414,8 @@ pub(super) fn share_modal(s: &State, device: &DeviceInfo, p: Palette) -> El {
         );
 
     let input_wrap = |inner: El| {
-        row()
-            .w_full()
-            .min_w(0.0)
-            .h(36.0)
-            .px(11.0)
-            .items_center()
-            .radius(9.0)
-            .continuous_corners()
-            .fill(t.control_track)
-            .border(1.0, t.separator)
-            .hover_border(t.text_secondary.alpha(0.5))
-            .focus_within_ring(1.5, 1.0, p.accent(0))
-            .child(inner.color(t.text).grow(1.0).min_w(0.0))
+        input_frame(p, row().w_full().min_w(0.0).h(36.0).px(11.0).items_center())
+            .child(inner.color(t.text_base).grow(1.0).min_w(0.0))
     };
 
     let body = match &status {
@@ -443,15 +431,15 @@ pub(super) fn share_modal(s: &State, device: &DeviceInfo, p: Palette) -> El {
                 .gap(6.0)
                 .child(
                     text("Relay Server URL")
-                        .font(CAPTION)
-                        .color(t.text_secondary),
+                        .font(p.ty.text_xsmall)
+                        .color(t.text_muted),
                 )
                 .child(input_wrap(
-                    text_input(&s.share_form.relay_url, FIELD_TEXT)
+                    text_input(&s.share_form.relay_url, p.ty.ui)
                         .key("share-relay-url")
                         .single_line()
                         .label("Relay server URL")
-                        .placeholder("wss://relay.example.com", t.text_secondary)
+                        .placeholder("wss://relay.example.com", t.text_muted)
                         .max_len(256)
                         .on_edit(|s: &mut State| &mut s.share_form.relay_url),
                 ));
@@ -463,10 +451,10 @@ pub(super) fn share_modal(s: &State, device: &DeviceInfo, p: Palette) -> El {
                 .gap(6.0)
                 .child(
                     input_wrap(
-                        secret_input(&s.share_form.enrollment_token, FIELD_TEXT)
+                        secret_input(&s.share_form.enrollment_token, p.ty.ui)
                             .key("share-token")
                             .label("Enrollment token")
-                            .placeholder("Relay enrollment token", t.text_secondary)
+                            .placeholder("Relay enrollment token", t.text_muted)
                             .max_len(256)
                             .on_secret_edit(|s: &mut State| &mut s.share_form.enrollment_token),
                     )
@@ -491,8 +479,8 @@ pub(super) fn share_modal(s: &State, device: &DeviceInfo, p: Palette) -> El {
                 .gap(6.0)
                 .child(
                     text("Enrollment Token")
-                        .font(CAPTION)
-                        .color(t.text_secondary),
+                        .font(p.ty.text_xsmall)
+                        .color(t.text_muted),
                 )
                 .child(token_row);
 
@@ -502,8 +490,8 @@ pub(super) fn share_modal(s: &State, device: &DeviceInfo, p: Palette) -> El {
                 .gap(6.0)
                 .child(
                     text("Guest Permissions")
-                        .font(CAPTION)
-                        .color(t.text_secondary),
+                        .font(p.ty.text_xsmall)
+                        .color(t.text_muted),
                 )
                 .child(
                     row()
@@ -566,16 +554,15 @@ pub(super) fn share_modal(s: &State, device: &DeviceInfo, p: Palette) -> El {
                         .py(8.0)
                         .items_center()
                         .gap(8.0)
-                        .radius(8.0)
-                        .continuous_corners()
-                        .fill(p.accent(2).alpha(if p.dark { 0.14 } else { 0.08 }))
-                        .border(1.0, p.accent(2).alpha(0.30))
+                        .radius(p.radius.md)
+                        .fill(p.c.danger.bg)
+                        .border(1.0, p.c.danger.border)
                         .role("alert")
-                        .child(icon(&icons::ALERT, 15.0).color(p.accent(2)))
+                        .child(icon(&icons::ALERT, 15.0).color(p.c.danger.fg))
                         .child(
                             text(message.clone())
-                                .font(CAPTION)
-                                .color(p.accent(2))
+                                .font(p.ty.text_xsmall)
+                                .color(p.c.danger.fg)
                                 .grow(1.0)
                                 .min_w(0.0)
                                 .wrap()
@@ -590,7 +577,7 @@ pub(super) fn share_modal(s: &State, device: &DeviceInfo, p: Palette) -> El {
                 .pt(12.0)
                 .items_center()
                 .gap(8.0)
-                .border_sides([1.0, 0.0, 0.0, 0.0], p.hairline)
+                .border_sides([1.0, 0.0, 0.0, 0.0], p.c.border_muted)
                 .child(tone_chip(
                     ChipKind::Neutral,
                     if busy {
@@ -649,17 +636,12 @@ pub(super) fn share_modal(s: &State, device: &DeviceInfo, p: Palette) -> El {
                 .w_full()
                 .items_center()
                 .gap(8.0)
-                .child(status_pill(
-                    &format!("Waiting · {scope}"),
-                    p.accent(0),
-                    p.accent(0).alpha(if p.dark { 0.16 } else { 0.12 }),
-                    t.text,
-                ))
+                .child(status_pill(p, &format!("Waiting · {scope}"), p.c.info))
                 .child(spacer())
                 .child(
                     text(remaining_label(*expires_at_ms))
-                        .font(MONO_CAPTION)
-                        .color(t.text_secondary),
+                        .font(p.ty.text_xsmall.features("'tnum' 1"))
+                        .color(t.text_muted),
                 );
 
             let code_card = col()
@@ -669,20 +651,19 @@ pub(super) fn share_modal(s: &State, device: &DeviceInfo, p: Palette) -> El {
                 .px(16.0)
                 .items_center()
                 .gap(8.0)
-                .radius(14.0)
-                .continuous_corners()
-                .fill(p.group_card)
-                .border(1.0, p.hairline)
+                .radius(p.radius.xl)
+                .fill(p.c.layer_01)
+                .border(1.0, p.c.border_muted)
                 .child(
                     text("ONE-TIME ACCESS CODE")
-                        .font(CAPTION)
-                        .color(t.text_secondary),
+                        .font(p.ty.text_xsmall)
+                        .color(t.text_muted),
                 )
-                .child(text(code.clone()).font(code_style).color(t.text))
+                .child(text(code.clone()).font(code_style).color(t.text_base))
                 .child(
                     text("Tell your colleague to enter these 9 digits in Connect Remote.")
-                        .font(CAPTION)
-                        .color(t.text_secondary)
+                        .font(p.ty.text_xsmall)
+                        .color(t.text_muted)
                         .align(rune::Align::Center)
                         .wrap(),
                 );
@@ -713,7 +694,7 @@ pub(super) fn share_modal(s: &State, device: &DeviceInfo, p: Palette) -> El {
                 .pt(12.0)
                 .items_center()
                 .gap(8.0)
-                .border_sides([1.0, 0.0, 0.0, 0.0], p.hairline)
+                .border_sides([1.0, 0.0, 0.0, 0.0], p.c.border_muted)
                 .child(
                     Button::new(ButtonKind::Danger, "Stop Sharing", ButtonStyle::REGULAR)
                         .icon(&icons::DISCONNECT, 15.0)
@@ -755,7 +736,7 @@ pub(super) fn share_modal(s: &State, device: &DeviceInfo, p: Palette) -> El {
                 .child(
                     el().size(10.0, 10.0)
                         .radius(5.0)
-                        .fill(p.accent(0))
+                        .fill(p.c.bg_accent)
                         .cycle(rune::Cycle {
                             period: 1.2,
                             phase: 0.0,
@@ -764,7 +745,7 @@ pub(super) fn share_modal(s: &State, device: &DeviceInfo, p: Palette) -> El {
                             fps: 30.0,
                         }),
                 )
-                .child(text("Connecting…").font(SECTION).color(t.text))
+                .child(text("Connecting…").font(p.ty.ui_medium).color(t.text_base))
                 .child(spacer())
                 .child(
                     Button::new(ButtonKind::Secondary, "Cancel", ButtonStyle::REGULAR)
@@ -787,26 +768,21 @@ pub(super) fn share_modal(s: &State, device: &DeviceInfo, p: Palette) -> El {
             let reject_id = device_id.clone();
             let code_style = tok::TextStyle::new(26.0, 700.0).mono().tracking(0.08);
             let warn_accent = if scope == "control" {
-                p.accent(3)
+                p.c.warning
             } else {
-                p.accent(0)
+                p.c.info
             };
 
             let badge_row = row()
                 .w_full()
                 .items_center()
                 .gap(8.0)
-                .child(status_pill(
-                    "Incoming Connection Request",
-                    warn_accent,
-                    warn_accent.alpha(if p.dark { 0.18 } else { 0.12 }),
-                    t.text,
-                ))
+                .child(status_pill(p, "Incoming Connection Request", warn_accent))
                 .child(spacer())
                 .child(
                     text(remaining_label(*expires_at_ms))
-                        .font(MONO_CAPTION)
-                        .color(t.text_secondary),
+                        .font(p.ty.text_xsmall.features("'tnum' 1"))
+                        .color(t.text_muted),
                 );
 
             let detail_card = col()
@@ -816,27 +792,26 @@ pub(super) fn share_modal(s: &State, device: &DeviceInfo, p: Palette) -> El {
                 .px(16.0)
                 .items_center()
                 .gap(8.0)
-                .radius(14.0)
-                .continuous_corners()
-                .fill(p.group_card)
-                .border(1.0, warn_accent.alpha(0.40))
+                .radius(p.radius.xl)
+                .fill(p.c.layer_01)
+                .border(1.0, warn_accent.border)
                 .child(
                     text(format!("Peer: {guest_hint} · Requested scope: {scope}"))
-                        .font(FIELD_TEXT)
-                        .color(t.text)
+                        .font(p.ty.ui)
+                        .color(t.text_base)
                         .align(rune::Align::Center)
                         .wrap(),
                 )
                 .child(
                     text("VERIFICATION CODE")
-                        .font(CAPTION)
-                        .color(t.text_secondary),
+                        .font(p.ty.text_xsmall)
+                        .color(t.text_muted),
                 )
-                .child(text(verify_code.clone()).font(code_style).color(t.text))
+                .child(text(verify_code.clone()).font(code_style).color(t.text_base))
                 .child(
                     text("Only accept if you intentionally shared your 9-digit code with this colleague.")
-                        .font(CAPTION)
-                        .color(t.text_secondary)
+                        .font(p.ty.text_xsmall)
+                        .color(t.text_muted)
                         .align(rune::Align::Center)
                         .wrap(),
                 );
@@ -909,17 +884,15 @@ pub(super) fn share_modal(s: &State, device: &DeviceInfo, p: Palette) -> El {
                         .w_full()
                         .items_center()
                         .gap(8.0)
-                        .child(status_pill(
+                        .child(status_pill(p,
                             &status_label,
-                            p.accent(4),
-                            p.accent(4).alpha(if p.dark { 0.16 } else { 0.12 }),
-                            t.text,
+                            p.c.success,
                         ))
                         .child(spacer())
                         .child(
                             text(transport_detail)
-                                .font(MONO_CAPTION)
-                                .color(t.text_secondary)
+                                .font(p.ty.mono)
+                                .color(t.text_muted)
                                 .truncate(),
                         ),
                 )
@@ -931,8 +904,8 @@ pub(super) fn share_modal(s: &State, device: &DeviceInfo, p: Palette) -> El {
                     } else {
                         "Live screen and input are end-to-end encrypted. You can keep using the device locally or disconnect the guest at any time."
                     })
-                    .font(FIELD_TEXT)
-                    .color(t.text_secondary)
+                    .font(p.ty.ui)
+                    .color(t.text_muted)
                     .wrap(),
                 )
                 .child(
@@ -941,7 +914,7 @@ pub(super) fn share_modal(s: &State, device: &DeviceInfo, p: Palette) -> El {
                         .pt(12.0)
                         .items_center()
                         .gap(8.0)
-                        .border_sides([1.0, 0.0, 0.0, 0.0], p.hairline)
+                        .border_sides([1.0, 0.0, 0.0, 0.0], p.c.border_muted)
                         .child(
                             Button::new(
                                 ButtonKind::Danger,
@@ -970,17 +943,18 @@ pub(super) fn share_modal(s: &State, device: &DeviceInfo, p: Palette) -> El {
         }
     };
 
-    col()
-        .w_full()
-        .min_w(0.0)
-        .padding(22.0)
-        .gap(16.0)
-        .radius(18.0)
-        .continuous_corners()
-        .fill(t.card)
-        .gradient(p.card_top, p.card_bottom)
-        .border_gradient(1.0, p.border_top, p.border_bottom)
-        .shadow(16.0, 48.0, t.shadow)
-        .child(header)
-        .child(body)
+    p.elevate(
+        col()
+            .w_full()
+            .min_w(0.0)
+            .padding(22.0)
+            .gap(16.0)
+            .radius(p.radius.xl)
+            .fill(t.layer_01)
+            .fill(p.c.layer_01)
+            .border(1.0, p.c.border_base),
+        &p.elevation.overlay,
+    )
+    .child(header)
+    .child(body)
 }

@@ -22,9 +22,7 @@
 //! (only the rows near the visible window mount), and one tile can be focused
 //! to fill the wall (`Escape` or Back returns to the grid) inside the single
 //! window - a multi-window wall (one window per monitor) is a later step.
-//! Every action is one [`Button`] builder over Rune's `hover`/`press` tints,
-//! keyboard `focus_ring` and spring `press_motion`; status, scope and platform
-//! pills stay plain non-interactive [`chip`]s.
+//! OpenCode supplies the theme, button skins, switches, type and shared icons.
 
 mod app;
 mod auth;
@@ -40,7 +38,7 @@ mod icons;
 mod input;
 mod keys;
 mod metrics;
-mod opencode;
+mod overview;
 mod pairing;
 mod preview;
 mod readiness;
@@ -50,7 +48,6 @@ mod report;
 mod scenes;
 mod shell;
 mod status;
-mod theme;
 mod tile;
 
 use std::collections::{BTreeMap, HashMap};
@@ -77,17 +74,34 @@ use readiness::{HostReadiness, ReadinessClient};
 use relay::RelayTarget;
 use remote_share::{RemoteShareClient, RemoteShareForm, RemoteShareStatus, share_modal};
 use report::{ReportForm, report_modal};
-use rune::tok::{self, type_};
+use rune::tok;
 use rune::{
     App, AppSpec, Color, Cursor, Cx, Drag, El, GrowthSpec, Icon, KeyEvent, MotionIntent, Phase,
     ScrollSpec, SecretInput, SurfaceFit, TextEdit, Tx, col, el, icon, row, secret_input, spacer,
     text, text_input,
 };
+use rune_kit_core::StateColors;
 use scenes::*;
 use shell::*;
 use status::*;
-use theme::*;
 use tile::*;
+
+/// One immutable OpenCode kit per appearance and window blend mode.
+type Palette = &'static rune_kit_core::Kit;
+
+fn wall_kit(dark: bool) -> Palette {
+    use std::sync::OnceLock;
+    static KITS: [[OnceLock<rune_kit_core::Kit>; 2]; 2] =
+        [const { [const { OnceLock::new() }; 2] }; 2];
+    KITS[dark as usize][rune::theme::blends_srgb() as usize].get_or_init(|| {
+        let mut kit = rune_theme_opencode::kit(dark).clone();
+        // OpenCode Desktop 2.6.7 UI_SMALL and compact OpenMono for device data.
+        kit.ty.text_xsmall = rune::TextStyle::new(12., 440.).lh(16.);
+        kit.ty.mono = rune::TextStyle::new(13., 400.).mono().lh(18.);
+        kit.c.success.icon = kit.c.success.icon.mix(kit.c.success.fg, 0.7);
+        kit
+    })
+}
 
 /// The wall shows at most this many tiles in total (LAN + relay).
 const MAX_PREVIEWS: usize = 4;
@@ -96,27 +110,6 @@ const DEFAULT_SERVER: &str = "http://127.0.0.1:8080";
 const APP_ID: &str = "dev.landevicefarm.wall";
 /// Height of one Dev panel catalog row, fixed so virtual rows estimate exactly.
 const DEV_ROW_HEIGHT: f32 = 40.0;
-/// Window title in the top toolbar.
-const APP_TITLE: tok::TextStyle = tok::TextStyle::new(15.0, 600.0);
-/// Large heading for empty state and modal dialogs.
-const TITLE_LG: tok::TextStyle = tok::TextStyle::new(16.5, 600.0);
-/// Small supporting copy, captions and pill badges.
-const CAPTION: tok::TextStyle = tok::TextStyle::new(12.0, 500.0);
-/// Standard button label.
-const ACTION: tok::TextStyle = tok::TextStyle::new(13.5, 520.0).lh(17.0);
-/// Compact toolbar & inspector action.
-const ACTION_COMPACT: tok::TextStyle = tok::TextStyle::new(13.0, 520.0);
-/// Section heading inside inspector & modals.
-const SECTION: tok::TextStyle = tok::TextStyle::new(13.0, 600.0);
-/// Form text and friendly body copy.
-const FIELD_TEXT: tok::TextStyle = tok::TextStyle::new(13.5, 440.0).lh(18.0).tracking(-0.01);
-/// Monospace metadata, logs and technical values.
-const MONO_CAPTION: tok::TextStyle = type_::MONO_CAPTION.mono();
-/// Hardware dock key labels.
-const KEYCAP: tok::TextStyle = tok::TextStyle::new(12.5, 520.0)
-    .lh(15.0)
-    .features("'tnum' 1, 'lnum' 1");
-
 enum ServerState {
     Waiting,
     Live,
@@ -178,12 +171,25 @@ struct State {
     sidebar_open: bool,
     /// Whether the right inspector drawer is visible.
     inspector_open: bool,
+    sidebar_width: Option<f32>,
+    inspector_width: Option<f32>,
     /// Whether the floating text-input bar above the dock is expanded.
     keyboard_bar_open: bool,
+    advanced_details: bool,
+    rounded_screen: bool,
+    commands: Commands,
     /// Instant search query in the left sidebar.
     search: TextEdit,
     /// Active platform/availability filter in the left sidebar.
     filter: DeviceFilter,
+    available_only: bool,
+    filter_open: bool,
+    list_view: bool,
+    preview_zoom: i8,
+    favorites: Vec<String>,
+    recent: Vec<String>,
+    // Explicit navigation back to the overview must survive discovery polls.
+    overview_open: bool,
     /// Quick filter in the Logs inspector tab.
     logs_search: TextEdit,
     /// Current LAN sharing status reported by the local server.
@@ -207,7 +213,6 @@ struct State {
 enum DeviceFilter {
     #[default]
     All,
-    Available,
     Ios,
     Android,
 }
@@ -216,25 +221,14 @@ impl DeviceFilter {
     fn label(self) -> &'static str {
         match self {
             Self::All => "All",
-            Self::Available => "Available",
             Self::Ios => "iOS",
             Self::Android => "Android",
-        }
-    }
-
-    fn next(self) -> Self {
-        match self {
-            Self::All => Self::Available,
-            Self::Available => Self::Ios,
-            Self::Ios => Self::Android,
-            Self::Android => Self::All,
         }
     }
 
     fn matches(self, d: &DeviceInfo) -> bool {
         match self {
             Self::All => true,
-            Self::Available => d.status == DeviceStatus::Idle,
             Self::Ios => matches!(d.platform, Platform::Ios | Platform::EmulatorIos),
             Self::Android => matches!(d.platform, Platform::Android | Platform::EmulatorAndroid),
         }
@@ -244,9 +238,9 @@ impl DeviceFilter {
 /// Which pane the right inspector shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum UseTab {
-    /// Device details & quick input.
+    /// Device details and stream metrics.
     #[default]
-    Input,
+    Info,
     /// OS-aware developer / stream settings.
     Dev,
     /// Live device logs (logcat / iOS syslog).
@@ -415,12 +409,24 @@ impl State {
             toast_ttl: 0.0,
             record_tick_elapsed: 0.0,
             drop_hover: false,
-            use_tab: UseTab::Input,
+            use_tab: UseTab::Info,
             sidebar_open: true,
             inspector_open: true,
+            sidebar_width: None,
+            inspector_width: None,
             keyboard_bar_open: false,
+            advanced_details: false,
+            rounded_screen: false,
+            commands: Commands::default(),
             search: TextEdit::default(),
             filter: DeviceFilter::All,
+            available_only: false,
+            filter_open: false,
+            list_view: false,
+            preview_zoom: 0,
+            favorites: Vec::new(),
+            recent: Vec::new(),
+            overview_open: false,
             logs_search: TextEdit::default(),
             sharing: None,
             sharing_busy: false,
@@ -448,6 +454,10 @@ impl State {
         {
             self.apply_control(&prev, false);
         }
+        self.overview_open = false;
+        self.recent.retain(|prev| prev != id);
+        self.recent.insert(0, id.to_string());
+        self.recent.truncate(8);
         self.focused = Some(id.to_string());
         self.manual_selection = true;
         if self.live {
@@ -502,6 +512,8 @@ impl State {
     /// Leaves the active device and releases any active LAN exclusive control.
     fn close_device(&mut self) -> Option<String> {
         let id = self.focused.take()?;
+        self.keyboard_bar_open = false;
+        self.overview_open = true;
         if !self.relays.contains_key(&id) && self.controlling(&id) {
             self.apply_control(&id, false);
         }
@@ -600,9 +612,17 @@ impl State {
             .decide(self.base_url.clone(), device_id.to_string(), approve);
     }
 
+    /// Sidebar, overview and stage must resolve the same entry if a relay shadows a LAN id.
+    fn displayed_device(&self, id: &str) -> Option<&DeviceInfo> {
+        self.relays
+            .get(id)
+            .map(|r| &r.device)
+            .or_else(|| self.devices.iter().find(|d| d.id == id))
+    }
+
     /// Matches a device against the sidebar search query and filter pill.
     fn matches_sidebar(&self, d: &DeviceInfo) -> bool {
-        if !self.filter.matches(d) {
+        if !self.filter.matches(d) || (self.available_only && d.status != DeviceStatus::Idle) {
             return false;
         }
         let query = self.search.text.trim().to_ascii_lowercase();
@@ -883,6 +903,10 @@ impl State {
             && !self.relays.contains_key(id)
         {
             self.focused = None;
+            self.keyboard_bar_open = false;
+            if self.commands.mode == Some(CommandMode::More) {
+                self.commands = Commands::default();
+            }
         }
     }
 
@@ -1367,6 +1391,9 @@ fn poll(s: &mut State, dt: f64, tx: &mut Tx) -> bool {
                 } else {
                     ServerState::Live
                 };
+                if devices.is_empty() && s.relays.is_empty() {
+                    s.overview_open = false;
+                }
                 s.devices = devices;
                 s.servers = servers;
                 s.server_of = server_of;
@@ -1375,6 +1402,7 @@ fn poll(s: &mut State, dt: f64, tx: &mut Tx) -> bool {
                 s.sharing_busy = false;
                 s.sync_lan_previews();
                 if s.focused.is_none()
+                    && !s.overview_open
                     && s.relays.is_empty()
                     && s.devices.len() == 1
                     && s.devices[0].status != DeviceStatus::Offline

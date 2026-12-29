@@ -102,6 +102,12 @@ pub fn run(args: &[String]) -> anyhow::Result<i32> {
         fs::copy(&ico, stage.join("OpenDevice.ico")).context("failed to copy OpenDevice.ico")?;
     }
 
+    fs::copy(
+        root.join("crates/farm-wall/assets/fonts/OpenMono-OFL.txt"),
+        stage.join("OpenMono-OFL.txt"),
+    )
+    .context("failed to bundle the OpenMono font license")?;
+
     for doc in ["README.md", "LICENSE"] {
         let src = root.join(doc);
         if src.is_file() {

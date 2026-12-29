@@ -1,9 +1,9 @@
 //! OS-aware right-inspector Settings pane:
-//! - Android / Emulator: Device Hub–style grouped cards with Apple pill
+//! - Android / Emulator: grouped settings with OpenCode
 //!   toggle switches for boolean ADB settings, choice chips for multi-value
 //!   settings, search filter, QA Preset / Reset / Refresh, and sticky Apply bar.
 //! - iOS / iOS Simulator: Hides all Android-only ADB settings cleanly and
-//!   presents native Stream & Quick Input cards.
+//!   presents stream controls.
 
 use super::*;
 
@@ -13,7 +13,7 @@ pub(super) fn dev_section(s: &State, d: &DeviceInfo, input_active: bool, p: Pale
         return ios_settings_pane(s, d, input_active, p);
     }
 
-    let t = p.t;
+    let t = &p.c;
     if !input_active {
         let retry_id = d.id.clone();
         let rejected = s
@@ -28,26 +28,25 @@ pub(super) fn dev_section(s: &State, d: &DeviceInfo, input_active: bool, p: Pale
             .min_w(0.0)
             .padding(14.0)
             .gap(10.0)
-            .radius(12.0)
-            .continuous_corners()
-            .fill(p.group_card)
-            .border(1.0, p.hairline)
+            .radius(p.radius.lg)
+            .fill(p.c.layer_01)
+            .border(1.0, p.c.border_muted)
             .child(
                 text(if rejected.is_some() {
                     "Device in use"
                 } else {
                     "Connecting to device…"
                 })
-                .font(SECTION)
-                .color(t.text),
+                .font(p.ty.ui_medium)
+                .color(t.text_base),
             )
             .child(
                 text(rejected.unwrap_or_else(|| {
                     "Android developer settings will load automatically once the live session connects."
                         .to_string()
                 }))
-                .font(CAPTION)
-                .color(t.text_secondary)
+                .font(p.ty.text_xsmall)
+                .color(t.text_muted)
                 .wrap(),
             );
         if s.preview_states
@@ -78,12 +77,7 @@ pub(super) fn dev_section(s: &State, d: &DeviceInfo, input_active: bool, p: Pale
 
     let reset_id = d.id.clone();
 
-    let mut section = col()
-        .w_full()
-        .grow(1.0)
-        .min_w(0.0)
-        .min_h(0.0)
-        .gap(10.0);
+    let mut section = col().w_full().grow(1.0).min_w(0.0).min_h(0.0).gap(10.0);
 
     let items = dev_items(d.platform, "");
     let rows_id = d.id.clone();
@@ -129,7 +123,7 @@ pub(super) fn dev_section(s: &State, d: &DeviceInfo, input_active: bool, p: Pale
     if dev.ok == Some(false)
         && let Some(message) = &dev.message
     {
-        let color = p.accent(2);
+        let color = p.c.danger.fg;
         section = section.child(
             row()
                 .key(format!("dev-feedback-{}", d.id))
@@ -139,13 +133,12 @@ pub(super) fn dev_section(s: &State, d: &DeviceInfo, input_active: bool, p: Pale
                 .py(8.0)
                 .items_center()
                 .gap(8.0)
-                .radius(8.0)
-                .continuous_corners()
-                .fill(p.accent(2).alpha(if p.dark { 0.12 } else { 0.08 }))
+                .radius(p.radius.md)
+                .fill(p.c.danger.bg)
                 .child(dot(color, 5.0))
                 .child(
                     text(message.clone())
-                        .font(MONO_CAPTION)
+                        .font(p.ty.mono)
                         .color(color)
                         .grow(1.0)
                         .min_w(0.0)
@@ -162,62 +155,62 @@ pub(super) fn dev_section(s: &State, d: &DeviceInfo, input_active: bool, p: Pale
             .w_full()
             .min_w(0.0)
             .pt(8.0)
-            .border_sides([1.0, 0.0, 0.0, 0.0], p.hairline)
+            .border_sides([1.0, 0.0, 0.0, 0.0], p.c.border_muted)
             .child(
-                Button::new(ButtonKind::Secondary, "Reset to Defaults", ButtonStyle::COMPACT)
-                    .icon(&icons::REFRESH, 14.0)
-                    .build(p)
-                    .key(format!("dev-reset-{}", d.id))
-                    .w_full()
-                    .label("Reset developer settings to defaults")
-                    .on_press(move |s: &mut State, tx: &mut Tx| {
-                        s.reset_dev(&reset_id);
-                        tx.instant();
-                    }),
+                Button::new(
+                    ButtonKind::Secondary,
+                    "Reset to Defaults",
+                    ButtonStyle::COMPACT,
+                )
+                .icon(&icons::REFRESH, 14.0)
+                .build(p)
+                .key(format!("dev-reset-{}", d.id))
+                .w_full()
+                .label("Reset developer settings to defaults")
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    s.reset_dev(&reset_id);
+                    tx.instant();
+                }),
             ),
     );
     section
 }
 
 /// Clean iOS-native settings pane: Android-only ADB tweaks are hidden,
-/// surfacing stream controls & quick iOS actions instead.
+/// surfacing stream controls.
 fn ios_settings_pane(s: &State, d: &DeviceInfo, input_active: bool, p: Palette) -> El {
-    let t = p.t;
+    let t = &p.c;
     let preview = s.preview_states.get(&d.id);
     let keyframe_id = d.id.clone();
-    let home_id = d.id.clone();
-    let apps_id = d.id.clone();
-    let lock_id = d.id.clone();
-
     let stream_card = col()
         .w_full()
         .min_w(0.0)
-        .padding(14.0)
-        .gap(10.0)
-        .radius(12.0)
-        .continuous_corners()
-        .fill(p.group_card)
-        .border(1.0, p.hairline)
-        .child(text("STREAM").font(CAPTION).color(t.text_secondary))
+        .padding(4.)
+        .gap(10.)
+        .child(text("Stream").font(p.ty.ui_medium).color(t.text_base))
         .child(
             row()
                 .w_full()
                 .items_center()
-                .child(text("Video").font(ACTION_COMPACT).color(t.text))
+                .child(text("Video").font(p.ty.ui_medium).color(t.text_base))
                 .child(spacer())
                 .child(
                     text(signal_label(preview))
-                        .font(MONO_CAPTION)
-                        .color(t.text_secondary)
+                        .font(p.ty.mono)
+                        .color(t.text_muted)
                         .truncate(),
                 ),
         )
-        .child(el().w_full().h(1.0).fill(p.hairline))
+        .child(el().w_full().h(1.0).fill(p.c.border_muted))
         .child(
             row()
                 .w_full()
                 .items_center()
-                .child(text("Refresh keyframe").font(ACTION_COMPACT).color(t.text))
+                .child(
+                    text("Refresh keyframe")
+                        .font(p.ty.ui_medium)
+                        .color(t.text_base),
+                )
                 .child(spacer())
                 .child(
                     Button::new(ButtonKind::Secondary, "Sync", ButtonStyle::COMPACT)
@@ -232,89 +225,7 @@ fn ios_settings_pane(s: &State, d: &DeviceInfo, input_active: bool, p: Palette) 
                 ),
         );
 
-    let shortcuts_card = col()
-        .w_full()
-        .min_w(0.0)
-        .padding(14.0)
-        .gap(10.0)
-        .radius(12.0)
-        .continuous_corners()
-        .fill(p.group_card)
-        .border(1.0, p.hairline)
-        .child(text("DEVICE ACTIONS").font(CAPTION).color(t.text_secondary))
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .child(
-                    Button::new(ButtonKind::Secondary, "Home", ButtonStyle::COMPACT)
-                        .icon(&icons::KEY_HOME, 15.0)
-                        .disabled(!input_active)
-                        .build(p)
-                        .grow(1.0)
-                        .on_press(move |s: &mut State, tx: &mut Tx| {
-                            s.send_key(&home_id, Key::Home);
-                            tx.instant();
-                        }),
-                )
-                .child(
-                    Button::new(ButtonKind::Secondary, "Apps", ButtonStyle::COMPACT)
-                        .icon(&icons::KEY_RECENTS, 15.0)
-                        .disabled(!input_active)
-                        .build(p)
-                        .key(format!("ios-apps-{}", d.id))
-                        .help("Open iOS App Switcher")
-                        .grow(1.0)
-                        .on_press(move |s: &mut State, tx: &mut Tx| {
-                            s.send_key(&apps_id, Key::Recents);
-                            tx.instant();
-                        }),
-                )
-                .child(
-                    Button::new(ButtonKind::Secondary, "Lock", ButtonStyle::COMPACT)
-                        .icon(&icons::POWER, 15.0)
-                        .disabled(!input_active)
-                        .build(p)
-                        .grow(1.0)
-                        .on_press(move |s: &mut State, tx: &mut Tx| {
-                            s.send_key(&lock_id, Key::Power);
-                            tx.instant();
-                        }),
-                ),
-        );
-
-    let mut pane = col()
-        .w_full()
-        .grow(1.0)
-        .min_w(0.0)
-        .min_h(0.0)
-        .gap(12.0)
-        .child(stream_card)
-        .child(shortcuts_card);
-
-    if let Some(ctrl) = s.controls.get(&d.id) {
-        pane = pane.child(
-            col()
-                .w_full()
-                .min_w(0.0)
-                .padding(12.0)
-                .gap(8.0)
-                .radius(12.0)
-                .continuous_corners()
-                .fill(p.group_card)
-                .border(1.0, p.hairline)
-                .child(text("TYPE ON DEVICE").font(CAPTION).color(t.text_secondary))
-                .child(text_row(d, ctrl, input_active, p)),
-        );
-    }
-
-    pane.child(
-        text("Android-only developer toggles (Show taps, Animation scales) are hidden on iOS.")
-            .font(CAPTION)
-            .color(t.text_secondary)
-            .px(4.0)
-            .wrap(),
-    )
+    stream_card
 }
 
 #[derive(Clone, Copy)]
@@ -350,8 +261,8 @@ fn dev_group_row(group: DevSettingGroup, p: Palette) -> El {
         .items_center()
         .child(
             text(group.label().to_uppercase())
-                .font(CAPTION)
-                .color(p.t.text_secondary.alpha(0.8)),
+                .font(p.ty.text_xsmall)
+                .color(p.c.text_muted),
         )
 }
 
@@ -379,14 +290,14 @@ fn dev_row(s: &State, id: &str, entry: &DevSettingEntry, p: Palette) -> El {
         .px(8.0)
         .items_center()
         .gap(8.0)
-        .radius(8.0)
-        .continuous_corners()
-        .fill(p.group_card)
+        .radius(p.radius.md)
+        .hover(p.c.hover)
+        .hover_motion(p.motion.control, p.motion.control)
         .help(entry.help)
         .child(
             text(entry.label)
-                .font(ACTION_COMPACT)
-                .color(p.t.text)
+                .font(p.ty.ui)
+                .color(p.c.text_base)
                 .grow(1.0)
                 .min_w(0.0)
                 .truncate(),
@@ -409,9 +320,9 @@ fn dev_row(s: &State, id: &str, entry: &DevSettingEntry, p: Palette) -> El {
                 .checked(is_on)
                 .label(a11y)
                 .press_on_return()
-                .focus_ring(1.5, 1.0, p.accent(0))
-                .hover(p.t.hover)
-                .press(p.t.press)
+                .focus_ring(1.5, 1.0, p.c.border_focus)
+                .hover(p.c.hover)
+                .press(p.c.pressed)
                 .on_press(move |s: &mut State, tx: &mut Tx| {
                     s.cycle_dev(&id, &key);
                     tx.instant();
@@ -434,9 +345,9 @@ fn dev_row(s: &State, id: &str, entry: &DevSettingEntry, p: Palette) -> El {
                 .role("button")
                 .label(a11y)
                 .press_on_return()
-                .focus_ring(1.5, 1.0, p.accent(0))
-                .hover(p.t.hover)
-                .press(p.t.press)
+                .focus_ring(1.5, 1.0, p.c.border_focus)
+                .hover(p.c.hover)
+                .press(p.c.pressed)
                 .on_press(move |s: &mut State, tx: &mut Tx| {
                     s.cycle_dev(&id, &key);
                     tx.instant();
@@ -446,26 +357,29 @@ fn dev_row(s: &State, id: &str, entry: &DevSettingEntry, p: Palette) -> El {
                         .min_w(72.0)
                         .max_w(118.0)
                         .px(10.0)
-                        .radius(8.0)
-                        .continuous_corners()
+                        .radius(p.radius.md)
                         .fill(if outlined {
-                            p.accent(0).alpha(if p.dark { 0.18 } else { 0.12 })
+                            p.c.info.bg
                         } else {
-                            p.t.control_track
+                            p.c.bg_button_neutral
                         })
                         .border(
                             1.0,
                             if outlined {
-                                p.accent(0).alpha(0.45)
+                                p.c.info.border
                             } else {
-                                p.hairline
+                                p.c.border_muted
                             },
                         )
                         .center()
                         .child(
                             text(label.clone())
-                                .font(CAPTION)
-                                .color(if outlined { p.accent(0) } else { p.t.text })
+                                .font(p.ty.text_xsmall)
+                                .color(if outlined {
+                                    p.c.text_accent
+                                } else {
+                                    p.c.text_base
+                                })
                                 .truncate()
                                 .help_when_truncated(label),
                         ),
@@ -479,8 +393,8 @@ fn dev_row(s: &State, id: &str, entry: &DevSettingEntry, p: Palette) -> El {
         };
         row_el = row_el.child(
             text(shown.clone())
-                .font(MONO_CAPTION)
-                .color(p.t.text_secondary)
+                .font(p.ty.mono)
+                .color(p.c.text_muted)
                 .max_w(112.0)
                 .truncate()
                 .help_when_truncated(shown),

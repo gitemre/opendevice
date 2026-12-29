@@ -3,12 +3,12 @@
 
 use super::*;
 
-pub(super) fn status_label(status: DeviceStatus) -> (&'static str, usize) {
+pub(super) fn status_label(status: DeviceStatus, p: Palette) -> (&'static str, StateColors) {
     match status {
-        DeviceStatus::Idle => ("Ready", 4),
-        DeviceStatus::Busy => ("In Use", 3),
-        DeviceStatus::Maintenance => ("Maintenance", 3),
-        DeviceStatus::Offline => ("Offline", 5),
+        DeviceStatus::Idle => ("Ready", p.c.success),
+        DeviceStatus::Busy => ("In Use", p.c.warning),
+        DeviceStatus::Maintenance => ("Maintenance", p.c.warning),
+        DeviceStatus::Offline => ("Offline", neutral_status(p)),
     }
 }
 
@@ -41,7 +41,7 @@ pub(super) fn signal_label(preview: Option<&TilePreview>) -> String {
         PreviewStatus::PreparingDisplay => "Preparing iPhone…".to_string(),
         PreviewStatus::Waiting => "Waiting for video…".to_string(),
         PreviewStatus::CaptureUnavailable(_) => "Capture unavailable".to_string(),
-        PreviewStatus::Live => format!("Live · {} frames", preview.state.decoded),
+        PreviewStatus::Live => "Live".to_string(),
         PreviewStatus::Ended(reason) => format!("Ended · {reason}"),
     };
     match &preview.state.hint {
@@ -78,29 +78,26 @@ pub(super) fn relay_label(preview: Option<&TilePreview>) -> String {
         PreviewStatus::PreparingDisplay => "Preparing iPhone…".to_string(),
         PreviewStatus::Waiting => "Waiting for video…".to_string(),
         PreviewStatus::CaptureUnavailable(_) => "Capture unavailable".to_string(),
-        PreviewStatus::Live => format!("Live · {} frames", preview.state.decoded),
+        PreviewStatus::Live => "Live".to_string(),
         PreviewStatus::Ended(reason) => format!("Ended · {reason}"),
     };
     if preview.state.dropped_input > 0 {
         label.push_str(&format!(" · {} input dropped", preview.state.dropped_input));
     }
-    if let Some(hint) = &preview.state.hint {
-        label.push_str(&format!(" · {}", hint_summary(hint)));
-    }
     label
 }
 
-pub(super) fn relay_tone(phase: Option<&RelayPhase>, p: Palette) -> Color {
+pub(super) fn relay_tone(phase: Option<&RelayPhase>, p: Palette) -> StateColors {
     match phase.unwrap_or(&RelayPhase::None) {
-        RelayPhase::None => p.t.text_secondary,
-        RelayPhase::Connecting | RelayPhase::Claimed | RelayPhase::Handshaking => p.accent(3),
-        RelayPhase::Active => p.accent(4),
-        RelayPhase::Ended(_) => p.accent(2),
+        RelayPhase::None => neutral_status(p),
+        RelayPhase::Connecting | RelayPhase::Claimed | RelayPhase::Handshaking => p.c.warning,
+        RelayPhase::Active => p.c.success,
+        RelayPhase::Ended(_) => p.c.danger,
     }
 }
 
 /// Status badge on a relay tile: pairing amber, live emerald, ended red.
-pub(super) fn relay_status(phase: Option<&RelayPhase>, p: Palette) -> (&'static str, Color) {
+pub(super) fn relay_status(phase: Option<&RelayPhase>, p: Palette) -> (&'static str, StateColors) {
     let label = match phase.unwrap_or(&RelayPhase::None) {
         RelayPhase::None => "Ready",
         RelayPhase::Connecting | RelayPhase::Claimed | RelayPhase::Handshaking => "Pairing",

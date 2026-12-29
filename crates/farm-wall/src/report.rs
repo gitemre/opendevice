@@ -162,9 +162,7 @@ fn redact_non_loopback_ipv4(line: &str) -> String {
     let mut chars = line.char_indices().peekable();
     while let Some((start, ch)) = chars.next() {
         if ch.is_ascii_digit() {
-            let prev_is_ident = start > 0
-                && line.as_bytes()[start - 1]
-                    .is_ascii_alphanumeric();
+            let prev_is_ident = start > 0 && line.as_bytes()[start - 1].is_ascii_alphanumeric();
             let mut end = start + ch.len_utf8();
             while let Some(&(idx, next_ch)) = chars.peek() {
                 if next_ch.is_ascii_digit() || next_ch == '.' {
@@ -198,7 +196,10 @@ fn redact_non_loopback_ipv4(line: &str) -> String {
 
 fn read_tail_lines(path: &Path, max_lines: usize) -> String {
     let Ok(raw) = fs::read_to_string(path) else {
-        return format!("(not present at {})", redact_sensitive(&path.display().to_string()));
+        return format!(
+            "(not present at {})",
+            redact_sensitive(&path.display().to_string())
+        );
     };
     let lines: Vec<&str> = raw.lines().collect();
     if lines.is_empty() {
@@ -232,7 +233,9 @@ pub(crate) fn build_full_diagnostic_report(s: &State) -> String {
     let server_str = match &s.server {
         ServerState::Live => format!("Live ({})", s.base_url),
         ServerState::Waiting => format!("Waiting ({})", s.base_url),
-        ServerState::Unreachable(err) => format!("Unreachable ({}): {}", s.base_url, redact_sensitive(err)),
+        ServerState::Unreachable(err) => {
+            format!("Unreachable ({}): {}", s.base_url, redact_sensitive(err))
+        }
     };
     out.push_str(&format!("- **Local Server**: `{server_str}`\n"));
     out.push_str(&format!(
@@ -390,12 +393,13 @@ pub(crate) fn open_url_in_browser(url: &str) -> Result<(), String> {
         .stderr(Stdio::null())
         .spawn();
 
-    res.map(|_| ()).map_err(|e| format!("could not open browser: {e}"))
+    res.map(|_| ())
+        .map_err(|e| format!("could not open browser: {e}"))
 }
 
 /// Centered "Report a Problem" modal card.
 pub(super) fn report_modal(s: &State, p: Palette) -> El {
-    let t = p.t;
+    let t = &p.c;
     let header = row()
         .w_full()
         .min_w(0.0)
@@ -403,23 +407,26 @@ pub(super) fn report_modal(s: &State, p: Palette) -> El {
         .gap(12.0)
         .child(
             el().size(36.0, 36.0)
-                .radius(10.0)
-                .continuous_corners()
-                .fill(p.accent(3).alpha(if p.dark { 0.16 } else { 0.10 }))
-                .border(1.0, p.accent(3).alpha(0.30))
+                .radius(p.radius.lg)
+                .fill(p.c.warning.bg)
+                .border(1.0, p.c.warning.border)
                 .center()
-                .child(icon(&icons::BUG, 17.0).color(p.accent(3))),
+                .child(icon(&icons::BUG, 17.0).color(p.c.warning.fg)),
         )
         .child(
             col()
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(2.0)
-                .child(text("Report a Problem").font(TITLE_LG).color(t.text))
+                .child(
+                    text("Report a Problem")
+                        .font(p.ty.body_medium)
+                        .color(t.text_base),
+                )
                 .child(
                     text("Export redacted logs or open a pre-filled GitHub Issue.")
-                        .font(CAPTION)
-                        .color(t.text_secondary)
+                        .font(p.ty.text_xsmall)
+                        .color(t.text_muted)
                         .truncate(),
                 ),
         )
@@ -436,32 +443,25 @@ pub(super) fn report_modal(s: &State, p: Palette) -> El {
         );
 
     let input_wrap = |inner: El| {
-        row()
-            .w_full()
-            .min_w(0.0)
-            .h(36.0)
-            .px(11.0)
-            .items_center()
-            .radius(9.0)
-            .continuous_corners()
-            .fill(t.control_track)
-            .border(1.0, t.separator)
-            .hover_border(t.text_secondary.alpha(0.5))
-            .focus_within_ring(1.5, 1.0, p.accent(0))
-            .child(inner.color(t.text).grow(1.0).min_w(0.0))
+        input_frame(p, row().w_full().min_w(0.0).h(36.0).px(11.0).items_center())
+            .child(inner.color(t.text_base).grow(1.0).min_w(0.0))
     };
 
     let title_field = col()
         .w_full()
         .min_w(0.0)
         .gap(6.0)
-        .child(text("Summary (optional)").font(CAPTION).color(t.text_secondary))
+        .child(
+            text("Summary (optional)")
+                .font(p.ty.text_xsmall)
+                .color(t.text_muted),
+        )
         .child(input_wrap(
-            text_input(&s.report_form.title, FIELD_TEXT)
+            text_input(&s.report_form.title, p.ty.ui)
                 .key("report-title")
                 .single_line()
                 .label("Issue summary")
-                .placeholder("e.g. Android phone not detected on Windows", t.text_secondary)
+                .placeholder("e.g. Android phone not detected on Windows", t.text_muted)
                 .max_len(120)
                 .on_edit(|s: &mut State| &mut s.report_form.title),
         ));
@@ -472,15 +472,15 @@ pub(super) fn report_modal(s: &State, p: Palette) -> El {
         .gap(6.0)
         .child(
             text("What happened? (optional)")
-                .font(CAPTION)
-                .color(t.text_secondary),
+                .font(p.ty.text_xsmall)
+                .color(t.text_muted),
         )
         .child(input_wrap(
-            text_input(&s.report_form.details, FIELD_TEXT)
+            text_input(&s.report_form.details, p.ty.ui)
                 .key("report-details")
                 .single_line()
                 .label("Problem details")
-                .placeholder("Steps you took and what you expected…", t.text_secondary)
+                .placeholder("Steps you took and what you expected…", t.text_muted)
                 .max_len(512)
                 .on_edit(|s: &mut State| &mut s.report_form.details),
         ));
@@ -502,10 +502,9 @@ pub(super) fn report_modal(s: &State, p: Palette) -> El {
         .min_w(0.0)
         .padding(10.0)
         .gap(4.0)
-        .radius(9.0)
-        .continuous_corners()
-        .fill(t.control_track)
-        .border(1.0, p.hairline)
+        .radius(p.radius.md)
+        .fill(t.bg_button_neutral)
+        .border(1.0, p.c.border_muted)
         .child(
             text(format!(
                 "OpenDevice {} · {} ({}) · {}",
@@ -514,15 +513,17 @@ pub(super) fn report_modal(s: &State, p: Palette) -> El {
                 std::env::consts::ARCH,
                 ready_summary
             ))
-            .font(CAPTION)
-            .color(t.text)
+            .font(p.ty.text_xsmall)
+            .color(t.text_base)
             .wrap(),
         )
         .child(
-            text(format!("Logs: {log_path_display} (secrets & codes auto-redacted)"))
-                .font(MONO_CAPTION)
-                .color(t.text_secondary)
-                .wrap(),
+            text(format!(
+                "Logs: {log_path_display} (secrets & codes auto-redacted)"
+            ))
+            .font(p.ty.mono)
+            .color(t.text_muted)
+            .wrap(),
         );
 
     let mut body = col()
@@ -534,7 +535,7 @@ pub(super) fn report_modal(s: &State, p: Palette) -> El {
         .child(info_box);
 
     if let Some((ok, msg)) = &s.report_form.status_msg {
-        let tone = if *ok { p.accent(4) } else { p.accent(2) };
+        let tone = if *ok { p.c.success } else { p.c.danger };
         body = body.child(
             row()
                 .w_full()
@@ -543,14 +544,13 @@ pub(super) fn report_modal(s: &State, p: Palette) -> El {
                 .py(8.0)
                 .items_center()
                 .gap(8.0)
-                .radius(8.0)
-                .continuous_corners()
-                .fill(tone.alpha(if p.dark { 0.14 } else { 0.08 }))
-                .border(1.0, tone.alpha(0.30))
+                .radius(p.radius.md)
+                .fill(tone.bg)
+                .border(1.0, tone.border)
                 .child(
                     text(msg.clone())
-                        .font(CAPTION)
-                        .color(tone)
+                        .font(p.ty.text_xsmall)
+                        .color(tone.fg)
                         .grow(1.0)
                         .min_w(0.0)
                         .wrap()
@@ -565,7 +565,7 @@ pub(super) fn report_modal(s: &State, p: Palette) -> El {
         .pt(12.0)
         .items_center()
         .gap(8.0)
-        .border_sides([1.0, 0.0, 0.0, 0.0], p.hairline)
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.c.border_muted)
         .child(
             Button::new(ButtonKind::Secondary, "Save Logs (.txt)", ButtonStyle::REGULAR)
                 .icon(&icons::COPY, 13.0)
@@ -620,18 +620,20 @@ pub(super) fn report_modal(s: &State, p: Palette) -> El {
                 }),
         );
 
-    col()
-        .w_full()
-        .min_w(0.0)
-        .padding(20.0)
-        .gap(16.0)
-        .radius(16.0)
-        .continuous_corners()
-        .fill(t.card)
-        .border(1.0, t.card_border)
-        .child(header)
-        .child(body)
-        .child(footer)
+    p.elevate(
+        col()
+            .w_full()
+            .min_w(0.0)
+            .padding(20.0)
+            .gap(16.0)
+            .radius(p.radius.xl)
+            .fill(t.layer_01)
+            .border(1.0, t.border_base),
+        &p.elevation.overlay,
+    )
+    .child(header)
+    .child(body)
+    .child(footer)
 }
 
 #[cfg(test)]
@@ -672,7 +674,10 @@ mod tests {
 
     #[test]
     fn validate_browser_url_blocks_non_https_and_control_chars() {
-        assert!(validate_browser_url("https://github.com/gitemre/opendevice/issues/new?labels=bug").is_ok());
+        assert!(
+            validate_browser_url("https://github.com/gitemre/opendevice/issues/new?labels=bug")
+                .is_ok()
+        );
         assert!(validate_browser_url("http://example.com").is_err());
         assert!(validate_browser_url("file:///etc/passwd").is_err());
         assert!(validate_browser_url("https://example.com/a b").is_err());
@@ -683,7 +688,9 @@ mod tests {
     fn github_issue_url_is_percent_encoded_and_bounded() {
         let big = "error line\n".repeat(600);
         let url = github_issue_url("USB bug on Windows", &big);
-        assert!(url.starts_with("https://github.com/gitemre/opendevice/issues/new?labels=bug&title="));
+        assert!(
+            url.starts_with("https://github.com/gitemre/opendevice/issues/new?labels=bug&title=")
+        );
         assert!(url.contains("USB%20bug%20on%20Windows"));
         assert!(url.len() < 10_000);
     }

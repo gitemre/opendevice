@@ -103,6 +103,12 @@ pub fn run(args: &[String]) -> anyhow::Result<i32> {
         .with_context(|| format!("failed to copy target/release/{bin}"))?;
     }
 
+    fs::copy(
+        root.join("crates/farm-wall/assets/fonts/OpenMono-OFL.txt"),
+        app.join("Contents/Resources/OpenMono-OFL.txt"),
+    )
+    .context("failed to bundle the OpenMono font license")?;
+
     let icns = root.join("assets/icons/OpenDevice.icns");
     if icns.is_file() {
         fs::copy(&icns, app.join("Contents/Resources/AppIcon.icns"))

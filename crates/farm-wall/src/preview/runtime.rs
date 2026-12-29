@@ -422,6 +422,7 @@ pub(super) fn spawn_decoder(
         .spawn(move || {
             let mut current = VideoCodec::H264;
             let mut last_metrics = Instant::now();
+            let mut window = RateWindow::default();
             let mut had_error = false;
             let mut last_coded = None;
             let mut decoder = surface.as_ref().and_then(|surface| {
@@ -431,6 +432,7 @@ pub(super) fn spawn_decoder(
                 let wanted = VideoCodec::from_u8(announced.load(Ordering::Relaxed));
                 if wanted != current {
                     current = wanted;
+                    window = RateWindow::default();
                     had_error = false;
                     last_coded = None;
                     // The old stream's parameter sets and session are invalid.
@@ -461,7 +463,23 @@ pub(super) fn spawn_decoder(
                     &mut had_error,
                     &mut last_coded,
                 );
-                decode_metrics.record_decoded(enqueued.elapsed(), nal.pts_us);
+                let delay = enqueued.elapsed();
+                decode_metrics.record_decoded(delay, nal.pts_us);
+                if let Some(decoder) = &decoder
+                    && let Some(sample) = window.push(
+                        Instant::now(),
+                        decoder.decoded_frames(),
+                        nal.data.len(),
+                        delay,
+                    )
+                {
+                    update(
+                        &inner,
+                        &device_id,
+                        move |tile| tile.state.sample = Some(sample),
+                        false,
+                    );
+                }
                 if metrics_log && last_metrics.elapsed() >= Duration::from_secs(5) {
                     let snapshot = decode_metrics.snapshot();
                     eprintln!(
@@ -484,6 +502,58 @@ pub(super) fn spawn_decoder(
     }
 }
 
+/// Sample at most once per second on the decoder thread. A video frame
+/// may contain several NALs, so only count frames produced by the decoder.
+#[derive(Default)]
+struct RateWindow {
+    start: Option<Instant>,
+    baseline: u64,
+    bytes: usize,
+    delay: Duration,
+    nals: u64,
+}
+impl RateWindow {
+    fn push(
+        &mut self,
+        now: Instant,
+        frames: u64,
+        bytes: usize,
+        delay: Duration,
+    ) -> Option<super::state::StreamSample> {
+        if self
+            .start
+            .is_none_or(|start| now.duration_since(start) > Duration::from_secs(4))
+            || frames < self.baseline
+        {
+            *self = Self {
+                start: Some(now),
+                baseline: frames,
+                ..Default::default()
+            };
+            return None;
+        }
+        self.bytes += bytes;
+        self.nals += 1;
+        self.delay += delay;
+        let seconds = now.duration_since(self.start?).as_secs_f64();
+        if seconds < 1. {
+            return None;
+        }
+        let sample = super::state::StreamSample {
+            at: now,
+            fps: (frames - self.baseline) as f64 / seconds,
+            mbps: self.bytes as f64 * 8. / seconds / 1e6,
+            delay_ms: self.delay.as_secs_f64() * 1000. / self.nals as f64,
+        };
+        *self = Self {
+            start: Some(now),
+            baseline: frames,
+            ..Default::default()
+        };
+        Some(sample)
+    }
+}
+
 /// Folds one decoded frame into the tile state.
 pub(super) fn apply(state: &mut PreviewState, frame: Frame) {
     match frame {
@@ -495,6 +565,7 @@ pub(super) fn apply(state: &mut PreviewState, frame: Frame) {
             state.screen = next_screen;
             state.frames = 0;
             state.decoded = 0;
+            state.sample = None;
             state.decode_error = None;
             state.status = PreviewStatus::Waiting;
         }
@@ -668,4 +739,42 @@ fn build_ws_request(
         request.headers_mut().insert(AUTHORIZATION, value);
     }
     Ok(request)
+}
+
+#[test]
+fn stream_samples_use_output_frames_and_reset_after_a_pause() {
+    let start = Instant::now();
+    let mut window = RateWindow::default();
+    assert!(window.push(start, 90, 0, Duration::ZERO).is_none());
+    assert!(
+        window
+            .push(
+                start + Duration::from_millis(500),
+                105,
+                62500,
+                Duration::from_millis(3)
+            )
+            .is_none()
+    );
+    let sample = window
+        .push(
+            start + Duration::from_secs(1),
+            120,
+            62500,
+            Duration::from_millis(5),
+        )
+        .unwrap();
+    assert_eq!(sample.fps, 30.);
+    assert_eq!(sample.mbps, 1.);
+    assert_eq!(sample.delay_ms, 4.);
+    assert!(
+        window
+            .push(start + Duration::from_secs(10), 125, 100, Duration::ZERO)
+            .is_none()
+    );
+    assert!(
+        window
+            .push(start + Duration::from_secs(11), 3, 100, Duration::ZERO)
+            .is_none()
+    );
 }

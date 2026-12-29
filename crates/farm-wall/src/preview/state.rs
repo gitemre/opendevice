@@ -83,6 +83,15 @@ pub enum RelayPhase {
 /// Maximum device log lines retained per tile for the focus-mode Logs pane.
 pub const MAX_TILE_LOGS: usize = 200;
 
+/// Recent decoder output (not packet counts) and local processing time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StreamSample {
+    pub at: Instant,
+    pub fps: f64,
+    pub mbps: f64,
+    pub delay_ms: f64,
+}
+
 /// What the wall shows for one tile's preview connection.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PreviewState {
@@ -96,6 +105,7 @@ pub struct PreviewState {
     pub frames: u64,
     /// Frames the decoder handed to the surface.
     pub decoded: u64,
+    pub sample: Option<StreamSample>,
     /// The last decode error, if any.
     pub decode_error: Option<String>,
     /// The last device log line forwarded by the agent (warnings, capture errors).

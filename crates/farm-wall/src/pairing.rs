@@ -59,9 +59,8 @@ impl PairingForm {
             }
             return RelayTarget::from_short_code(relay, quick);
         }
-        self.code.expose_secret(|code| {
-            RelayTarget::from_fields(relay, &self.device_id.text, code)
-        })
+        self.code
+            .expose_secret(|code| RelayTarget::from_fields(relay, &self.device_id.text, code))
     }
 
     pub(crate) fn clear_code(&mut self) {
@@ -75,13 +74,13 @@ fn field(label: &str, input: El, p: Palette) -> El {
         .w_full()
         .min_w(0.0)
         .gap(6.0)
-        .child(text(label).font(CAPTION).color(p.t.text_secondary))
+        .child(text(label).font(p.ty.text_xsmall).color(p.c.text_muted))
         .child(input)
 }
 
 /// Centered vertical modal card for pairing a remote relay device.
-pub(super) fn pairing_section(s: &State, p: Palette) -> El {
-    let t = p.t;
+pub(super) fn pairing_section(s: &State, win_h: f32, p: Palette) -> El {
+    let t = &p.c;
     let full = !can_add_relay(s.relays.len());
     let parsed = s.pairing.parse_target();
     let duplicate = parsed
@@ -113,41 +112,19 @@ pub(super) fn pairing_section(s: &State, p: Palette) -> El {
     }
 
     let input_style = |input: El| {
-        row()
-            .w_full()
-            .min_w(0.0)
-            .h(36.0)
-            .px(11.0)
-            .items_center()
-            .radius(9.0)
-            .continuous_corners()
-            .fill(t.control_track)
-            .border(1.0, t.separator)
-            .hover_border(t.text_secondary.alpha(0.5))
-            .focus_within_ring(1.5, 1.0, p.accent(0))
-            .child(input.color(t.text).grow(1.0).min_w(0.0))
+        input_frame(p, row().w_full().min_w(0.0).h(36.0).px(11.0).items_center())
+            .child(input.color(t.text_base).grow(1.0).min_w(0.0))
     };
 
     let access_code_style = tok::TextStyle::new(18.0, 600.0).mono().tracking(0.06);
-    let invite_link = row()
-        .w_full()
-        .min_w(0.0)
-        .h(44.0)
-        .px(12.0)
-        .items_center()
-        .radius(10.0)
-        .continuous_corners()
-        .fill(t.control_track)
-        .border(1.0, t.separator)
-        .hover_border(t.text_secondary.alpha(0.5))
-        .focus_within_ring(1.5, 1.0, p.accent(0))
+    let invite_link = input_frame(p, row().w_full().min_w(0.0).h(44.0).px(12.0).items_center())
         .child(
             text_input(&s.pairing.invite_link, access_code_style)
                 .key("pair-invite")
                 .single_line()
                 .label("9-digit access code")
-                .placeholder("482 917 305", t.text_secondary)
-                .color(t.text)
+                .placeholder("482 917 305", t.text_muted)
+                .color(t.text_base)
                 .grow(1.0)
                 .min_w(0.0)
                 .max_len(512)
@@ -164,11 +141,11 @@ pub(super) fn pairing_section(s: &State, p: Palette) -> El {
         );
 
     let relay_url = input_style(
-        text_input(&s.pairing.relay_url, FIELD_TEXT)
+        text_input(&s.pairing.relay_url, p.ty.ui)
             .key("pair-url")
             .single_line()
             .label("Relay URL")
-            .placeholder("wss://relay.example.com:8443", t.text_secondary)
+            .placeholder("wss://relay.example.com:8443", t.text_muted)
             .w_full()
             .min_w(0.0)
             .max_len(256)
@@ -185,11 +162,11 @@ pub(super) fn pairing_section(s: &State, p: Palette) -> El {
     );
 
     let device_id = input_style(
-        text_input(&s.pairing.device_id, FIELD_TEXT)
+        text_input(&s.pairing.device_id, p.ty.ui)
             .key("pair-device")
             .single_line()
             .label("Device ID")
-            .placeholder("16-character device ID", t.text_secondary)
+            .placeholder("16-character device ID", t.text_muted)
             .w_full()
             .min_w(0.0)
             .max_len(32)
@@ -206,10 +183,10 @@ pub(super) fn pairing_section(s: &State, p: Palette) -> El {
     );
 
     let code_input = input_style(
-        secret_input(&s.pairing.code, FIELD_TEXT)
+        secret_input(&s.pairing.code, p.ty.ui)
             .key("pair-code")
             .label("Pairing code")
-            .placeholder("XXXX-XXXX-XXXX-XXXX", t.text_secondary)
+            .placeholder("XXXX-XXXX-XXXX-XXXX", t.text_muted)
             .grow(1.0)
             .min_w(0.0)
             .max_len(32)
@@ -268,23 +245,26 @@ pub(super) fn pairing_section(s: &State, p: Palette) -> El {
         .gap(12.0)
         .child(
             el().size(34.0, 34.0)
-                .radius(10.0)
-                .continuous_corners()
-                .fill(p.accent(0).alpha(if p.dark { 0.16 } else { 0.10 }))
-                .border(1.0, p.accent(0).alpha(0.30))
+                .radius(p.radius.lg)
+                .fill(p.c.info.bg)
+                .border(1.0, p.c.info.border)
                 .center()
-                .child(icon(&icons::LINK, 15.0).color(p.accent(0))),
+                .child(icon(&icons::LINK, 15.0).color(p.c.text_accent)),
         )
         .child(
             col()
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(2.0)
-                .child(text("Connect Remote Device").font(TITLE_LG).color(t.text))
+                .child(
+                    text("Connect Remote Device")
+                        .font(p.ty.body_medium)
+                        .color(t.text_base),
+                )
                 .child(
                     text("Enter the 9-digit one-time code from your colleague.")
-                        .font(CAPTION)
-                        .color(t.text_secondary)
+                        .font(p.ty.text_xsmall)
+                        .color(t.text_muted)
                         .truncate(),
                 ),
         )
@@ -306,13 +286,13 @@ pub(super) fn pairing_section(s: &State, p: Palette) -> El {
         .items_center()
         .gap(10.0)
         .py(2.0)
-        .child(el().grow(1.0).h(1.0).fill(p.hairline))
+        .child(el().grow(1.0).h(1.0).fill(p.c.border_muted))
         .child(
             text("legacy 16-char agent pairing")
-                .font(CAPTION)
-                .color(t.text_secondary),
+                .font(p.ty.text_xsmall)
+                .color(t.text_muted),
         )
-        .child(el().grow(1.0).h(1.0).fill(p.hairline));
+        .child(el().grow(1.0).h(1.0).fill(p.c.border_muted));
 
     let adv_label = if s.pairing.show_advanced {
         "▾ Custom Relay / Legacy Code"
@@ -347,7 +327,7 @@ pub(super) fn pairing_section(s: &State, p: Palette) -> El {
         .pt(12.0)
         .items_center()
         .gap(8.0)
-        .border_sides([1.0, 0.0, 0.0, 0.0], p.hairline)
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.c.border_muted)
         .child(gate)
         .child(spacer())
         .child(
@@ -367,19 +347,25 @@ pub(super) fn pairing_section(s: &State, p: Palette) -> El {
                 .on_press(|s: &mut State, tx: &mut Tx| s.connect_relay(tx)),
         );
 
-    let mut card = col()
-        .w_full()
-        .min_w(0.0)
-        .padding(22.0)
-        .gap(16.0)
-        .radius(18.0)
-        .continuous_corners()
-        .fill(t.card)
-        .gradient(p.card_top, p.card_bottom)
-        .border_gradient(1.0, p.border_top, p.border_bottom)
-        .shadow(16.0, 48.0, t.shadow)
+    let mut card = p
+        .elevate(
+            col()
+                .w_full()
+                .min_w(0.0)
+                .padding(22.0)
+                .gap(16.0)
+                .radius(p.radius.xl)
+                .fill(t.layer_01)
+                .fill(p.c.layer_01)
+                .border(1.0, p.c.border_base),
+            &p.elevation.overlay,
+        )
         .child(header)
-        .child(fields);
+        .child(
+            fields
+                .max_h((win_h - 300.0).max(160.0))
+                .scroll(ScrollSpec::default()),
+        );
 
     if let Some(err) = &s.pairing.error {
         card = card.child(
@@ -390,16 +376,15 @@ pub(super) fn pairing_section(s: &State, p: Palette) -> El {
                 .py(8.0)
                 .items_center()
                 .gap(8.0)
-                .radius(8.0)
-                .continuous_corners()
-                .fill(p.accent(2).alpha(if p.dark { 0.14 } else { 0.08 }))
-                .border(1.0, p.accent(2).alpha(0.30))
+                .radius(p.radius.md)
+                .fill(p.c.danger.bg)
+                .border(1.0, p.c.danger.border)
                 .role("alert")
-                .child(icon(&icons::ALERT, 13.0).color(p.accent(2)))
+                .child(icon(&icons::ALERT, 13.0).color(p.c.danger.fg))
                 .child(
                     text(err.clone())
-                        .font(CAPTION)
-                        .color(p.accent(2))
+                        .font(p.ty.text_xsmall)
+                        .color(p.c.danger.fg)
                         .grow(1.0)
                         .min_w(0.0)
                         .wrap()

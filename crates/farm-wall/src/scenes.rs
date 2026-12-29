@@ -87,6 +87,7 @@ pub(super) fn scene_demo(s: &mut State) {
                 coded: None,
                 frames: 3,
                 decoded: 3,
+                sample: None,
                 decode_error: None,
                 last_log: None,
                 logs: std::collections::VecDeque::new(),
@@ -128,6 +129,7 @@ pub(super) fn scene_demo(s: &mut State) {
                 coded: None,
                 frames: 2,
                 decoded: 2,
+                sample: None,
                 decode_error: None,
                 last_log: None,
                 logs: std::collections::VecDeque::new(),
@@ -262,6 +264,7 @@ pub(super) fn scene_worst_tile(s: &mut State) {
 pub(super) fn scene_worst_dev(s: &mut State) {
     scene_demo(s);
     s.focused = Some("pixel-8".into());
+    s.reveal_inspector(true);
     s.use_tab = UseTab::Dev;
     if let Some(preview) = s.preview_states.get_mut("pixel-8") {
         preview.state.dev.values.insert(

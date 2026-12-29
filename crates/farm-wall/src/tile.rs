@@ -1,7 +1,10 @@
 //! Center frameless device viewport, floating hardware dock, and the
-//! Apple Device Hub–style right inspector ([Settings | Logs | Info]).
+//! OpenCode right inspector ([Settings | Logs | Info]).
 
 use super::*;
+
+const DOCK_HEIGHT: f32 = 46.;
+const INPUT_HEIGHT: f32 = 44.;
 
 /// Frameless live screen + floating hardware dock in the center stage.
 pub(super) fn stage_canvas(
@@ -34,9 +37,10 @@ pub(super) fn stage_canvas(
 
     // Reserve exact vertical space for padding, dock, and optional bars so the
     // clipped frameless screen fills the stage cleanly with zero overflow.
-    let mut used_h = 32.0 + 46.0 + 12.0; // py(16)*2 + dock(46) + gap(12)
-    if s.keyboard_bar_open && s.controls.contains_key(&d.id) {
-        used_h += 54.0 + 12.0;
+    let typing = s.controls.get(&d.id).filter(|_| s.keyboard_bar_open);
+    let mut used_h = 32. + DOCK_HEIGHT + 12.;
+    if typing.is_some() {
+        used_h += INPUT_HEIGHT;
     }
     if pending_confirm.is_some() {
         used_h += 48.0 + 12.0;
@@ -63,6 +67,7 @@ pub(super) fn stage_canvas(
         flash,
         input_active,
         touch_dot,
+        if s.rounded_screen { p.radius.lg } else { 0. },
         avail_w,
         avail_h,
         p,
@@ -115,24 +120,34 @@ pub(super) fn stage_canvas(
 
     stage = stage.child(screen);
 
-    if s.keyboard_bar_open
-        && let Some(ctrl) = s.controls.get(&d.id)
-    {
-        stage = stage.child(
-            el().key("stage-keyboard-bar")
-                .w_full()
-                .max_w(460.0)
-                .padding(9.0)
-                .radius(13.0)
-                .continuous_corners()
-                .fill(p.dock)
-                .border_gradient(1.0, p.border_top, p.border_bottom)
-                .shadow(4.0, 14.0, p.t.shadow_soft)
-                .child(text_row(d, ctrl, input_active, p)),
+    // One width for typing and hardware keys, independent of the video's changing aspect.
+    let ios = matches!(d.platform, Platform::Ios | Platform::EmulatorIos);
+    let labeled_width = if ios { 420. } else { 504. };
+    let labels = avail_w >= labeled_width;
+    let width = if labels {
+        labeled_width
+    } else {
+        avail_w.min(344.)
+    };
+    let mut controls = col()
+        .key("stage-controls")
+        .w(width)
+        .max_w_full()
+        .min_w(0.)
+        .radius(p.radius.xl)
+        .fill(p.c.layer_01);
+    if let Some(ctrl) = typing {
+        controls = controls.child(
+            text_row(d, ctrl, input_active, p)
+                .key("stage-keyboard-bar")
+                .on_escape(|s: &mut State, tx: &mut Tx| run_command(s, Command::Type, tx))
+                .h(INPUT_HEIGHT)
+                .px(8.)
+                .pt(6.),
         );
     }
-
-    stage = stage.child(hardware_dock(d, input_active, stage_w, p).key("stage-dock"));
+    controls = controls.child(hardware_dock(d, input_active, labels, p).key("stage-dock"));
+    stage = stage.child(p.elevate(controls, &p.elevation.raised));
 
     // Floating zero-layout-shift overlays: drag-drop target banner & status toast.
     if s.drop_hover && !is_relay {
@@ -142,51 +157,54 @@ pub(super) fn stage_canvas(
             ".apk"
         };
         stage = stage.child(
-            row()
-                .key("stage-drop-overlay")
-                .absolute(20.0, 16.0)
-                .px(14.0)
-                .py(9.0)
-                .items_center()
-                .gap(8.0)
-                .radius(11.0)
-                .continuous_corners()
-                .fill(p.accent(0).alpha(if p.dark { 0.92 } else { 0.94 }))
-                .shadow(6.0, 20.0, p.t.shadow)
-                .child(icon(&icons::PACKAGE, 15.0).color(Color::WHITE))
-                .child(
-                    text(format!("Drop {ext} to install on {}", d.name))
-                        .font(ACTION_COMPACT)
-                        .color(Color::WHITE),
-                ),
+            p.elevate(
+                row()
+                    .key("stage-drop-overlay")
+                    .absolute(20.0, 16.0)
+                    .px(14.0)
+                    .py(9.0)
+                    .items_center()
+                    .gap(8.0)
+                    .radius(p.radius.lg)
+                    .fill(p.c.bg_accent),
+                &p.elevation.floating,
+            )
+            .child(icon(&icons::PACKAGE, 15.0).color(p.c.white))
+            .child(
+                text(format!("Drop {ext} to install on {}", d.name))
+                    .font(p.ty.ui_medium)
+                    .color(p.c.white),
+            ),
         );
     } else if let Some(toast) = &s.toast {
-        let tone = if toast.ok { p.accent(4) } else { p.accent(2) };
-        stage = stage.child(
-            row()
-                .key("stage-toast")
-                .absolute(20.0, 16.0)
-                .max_w((stage_w - 40.0).max(200.0))
-                .px(13.0)
-                .py(8.0)
-                .items_center()
-                .gap(8.0)
-                .radius(11.0)
-                .continuous_corners()
-                .fill(p.dock)
-                .border(1.0, tone.alpha(0.45))
-                .shadow(6.0, 20.0, p.t.shadow)
-                .child(el().size(7.0, 7.0).radius(4.0).fill(tone))
-                .child(
-                    text(toast.message.clone())
-                        .font(CAPTION)
-                        .color(p.t.text)
-                        .truncate(),
-                ),
-        );
+        stage = stage.child(notice_view(toast, stage_w, p));
     }
-
     stage
+}
+
+pub(super) fn notice_view(toast: &ActionNotice, stage_w: f32, p: Palette) -> El {
+    let tone = if toast.ok { p.c.success } else { p.c.danger };
+    p.elevate(
+        row()
+            .key("stage-toast")
+            .absolute(20.0, 16.0)
+            .max_w((stage_w - 40.0).max(200.0))
+            .px(13.0)
+            .py(8.0)
+            .items_center()
+            .gap(8.0)
+            .radius(p.radius.lg)
+            .fill(p.c.layer_01)
+            .border(1.0, tone.border),
+        &p.elevation.floating,
+    )
+    .child(dot(tone.icon, 7.0))
+    .child(
+        text(toast.message.clone())
+            .font(p.ty.text_xsmall)
+            .color(p.c.text_base)
+            .truncate(),
+    )
 }
 
 /// Pure frameless screen output directly on the stage canvas — zero outer
@@ -202,6 +220,7 @@ fn build_frameless_screen(
     flash: bool,
     input_active: bool,
     touch_dot: Option<(f32, f32)>,
+    screen_radius: f32,
     avail_w: f32,
     avail_h: f32,
     p: Palette,
@@ -227,7 +246,11 @@ fn build_frameless_screen(
                 .w(vis_w * sx)
                 .h(vis_h * sy)
                 .native_surface(surface, SurfaceFit::Stretch);
-            let mut viewport = el().w(vis_w).h(vis_h).clip_rounded(0.0).child(surface_node);
+            let mut viewport = el()
+                .w(vis_w)
+                .h(vis_h)
+                .clip_rounded(screen_radius)
+                .child(surface_node);
             if let Some((nx, ny)) = touch_dot {
                 const DOT_SIZE: f32 = 24.0;
                 viewport = viewport.child(
@@ -277,17 +300,17 @@ fn build_frameless_screen(
                         24.0,
                     )
                     .color(if has_error {
-                        p.accent(2)
+                        p.c.danger.fg
                     } else {
-                        p.t.text_secondary
+                        p.c.text_muted
                     }),
                 )
-                .child(text(hint).font(SECTION).color(p.t.text));
+                .child(text(hint).font(p.ty.ui_medium).color(p.c.text_base));
             if !detail.is_empty() {
                 body = body.child(
                     text(detail)
-                        .font(CAPTION)
-                        .color(p.t.text_secondary)
+                        .font(p.ty.text_xsmall)
+                        .color(p.c.text_muted)
                         .align(rune::Align::Center)
                         .wrap(),
                 );
@@ -308,8 +331,8 @@ fn build_frameless_screen(
             {
                 body = body.child(
                     text("Retrying automatically…")
-                        .font(CAPTION)
-                        .color(p.t.text_secondary),
+                        .font(p.ty.text_xsmall)
+                        .color(p.c.text_muted),
                 );
                 if !is_relay || input_active {
                     let id = d.id.clone();
@@ -335,8 +358,8 @@ fn build_frameless_screen(
             if let Some(err) = preview.and_then(|pr| pr.state.decode_error.clone()) {
                 body = body.child(
                     text(err)
-                        .font(MONO_CAPTION)
-                        .color(p.accent(2))
+                        .font(p.ty.mono)
+                        .color(p.c.danger.fg)
                         .align(rune::Align::Center)
                         .wrap()
                         .max_lines(3),
@@ -367,7 +390,7 @@ fn build_frameless_screen(
 }
 
 /// Centered floating hardware dock directly below the frameless screen.
-fn hardware_dock(d: &DeviceInfo, input_active: bool, stage_w: f32, p: Palette) -> El {
+fn hardware_dock(d: &DeviceInfo, input_active: bool, show_labels: bool, p: Palette) -> El {
     let is_ios = matches!(d.platform, Platform::Ios | Platform::EmulatorIos);
     let keys: &[(&str, &'static Icon, Key)] = if is_ios {
         &[
@@ -387,32 +410,35 @@ fn hardware_dock(d: &DeviceInfo, input_active: bool, stage_w: f32, p: Palette) -
             ("Power", &icons::POWER, Key::Power),
         ]
     };
-    let show_labels = stage_w >= if is_ios { 480.0 } else { 560.0 };
-
     let mut dock = row()
-        .h(46.0)
-        .max_w_full()
+        .h(DOCK_HEIGHT)
+        .w_full()
         .min_w(0.0)
         .px(6.0)
         .items_center()
-        .gap(4.0)
-        .radius(23.0)
-        .continuous_corners()
-        .fill(p.dock)
-        .border_gradient(1.0, p.border_top, p.border_bottom)
-        .shadow(6.0, 18.0, p.t.shadow_soft)
+        .gap(2.0)
         .focus_group();
 
     for &(label, glyph, key) in keys {
+        // Keep the same focus group and hit targets in both dock widths.
+        if matches!(key, Key::VolumeDown | Key::Power) {
+            dock = dock.child(el().w(6.));
+        }
+        let kind = match key {
+            Key::VolumeDown | Key::VolumeUp | Key::Power => ButtonKind::Ghost,
+            _ => ButtonKind::Keycap,
+        };
         let id = d.id.clone();
         let text_label = if show_labels { label } else { "" };
-        let mut btn = Button::new(ButtonKind::Keycap, text_label, ButtonStyle::KEYCAP)
+        let btn = Button::new(kind, text_label, ButtonStyle::KEYCAP)
             .icon(glyph, 16.0)
             .disabled(!input_active)
             .build(p)
             .h(36.0)
-            .min_w(38.0)
-            .radius(18.0)
+            .min_w(36.0)
+            .grow(1.)
+            .px(6.)
+            .radius(p.radius.md)
             .key(format!("key-{}-{label}", d.id))
             .label(format!("{label} key for {}", d.name))
             .help(if input_active {
@@ -428,205 +454,20 @@ fn hardware_dock(d: &DeviceInfo, input_active: bool, stage_w: f32, p: Palette) -
                 s.send_key(&id, key);
                 tx.instant();
             });
-        if show_labels {
-            btn = btn.px(12.0);
-        } else {
-            btn = btn.px(9.0);
-        }
         dock = dock.child(btn);
     }
     dock
 }
 
-/// Topbar right-side controls for the selected device on the stage.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn stage_toolbar_actions(
-    s: &State,
-    d: &DeviceInfo,
-    control: Option<&ControlState>,
-    relay: Option<&RelayPhase>,
-    p: Palette,
-    is_relay: bool,
-    show_right: bool,
-    compact: bool,
-) -> El {
-    let mut actions = row().items_center().gap(8.0);
-
-    if !is_relay && s.is_default_server(&s.device_server(&d.id)) {
-        let share_state = s
-            .remote_share_states
-            .get(&d.id)
-            .cloned()
-            .unwrap_or_default();
-        let (label, dot_color, selected) = match &share_state {
-            RemoteShareStatus::Waiting { .. } => ("Shared", Some(p.accent(0)), true),
-            RemoteShareStatus::PendingApproval { .. } => ("Approve?", Some(p.accent(3)), true),
-            RemoteShareStatus::Active { transport, .. } if transport == "p2p" => {
-                ("Direct P2P", Some(p.accent(4)), true)
-            }
-            RemoteShareStatus::Active { .. } => ("Guest Live", Some(p.accent(4)), true),
-            RemoteShareStatus::ConnectingPeer => ("Connecting…", Some(p.accent(3)), true),
-            RemoteShareStatus::Connecting { .. } => ("Sharing…", Some(p.accent(3)), true),
-            RemoteShareStatus::Idle | RemoteShareStatus::Error { .. } => {
-                ("Share", None, s.share_open)
-            }
-        };
-        let mut btn = Button::new(ButtonKind::Secondary, label, ButtonStyle::COMPACT)
-            .icon(&icons::GLOBE, 15.0)
-            .selected(selected);
-        if let Some(color) = dot_color {
-            btn = btn.leading_dot(color);
-        }
-        let share_id = d.id.clone();
-        actions = actions.child(
-            btn.build(p)
-                .key("share-remote")
-                .label(format!("Share {} globally", d.name))
-                .help("Create a one-time E2EE invite link to share this device globally")
-                .on_press(move |s: &mut State, tx: &mut Tx| {
-                    s.pairing_open = false;
-                    s.share_open = !s.share_open;
-                    s.share_form.copied = None;
-                    if s.share_open {
-                        s.remote_share.refresh(s.base_url.clone(), share_id.clone());
-                        tx.focus("share-create", true);
-                    }
-                    tx.instant();
-                }),
-        );
+/// Scope and control state stay beside the device name, even when actions wrap.
+pub(super) fn stage_status(s: &State, d: &DeviceInfo, p: Palette) -> El {
+    let preview = s.preview_states.get(&d.id);
+    let control = preview.map(|pr| pr.control());
+    let relay = preview.and_then(|pr| pr.relay());
+    if d.status == DeviceStatus::Offline && !s.relays.contains_key(&d.id) {
+        return tone_chip(ChipKind::Neutral, "Offline", p);
     }
-
-    actions = actions.child(
-        Button::new(ButtonKind::Ghost, "", ButtonStyle::ICON)
-            .icon(&icons::CAMERA, 16.0)
-            .build(p)
-            .key("device-screenshot")
-            .label("Take screenshot")
-            .help("Copy PNG screenshot to clipboard and save to Desktop")
-            .on_press({
-                let shot_id = d.id.clone();
-                let shot_name = d.name.clone();
-                move |s: &mut State, tx: &mut Tx| {
-                    s.take_screenshot(&shot_id, &shot_name, tx);
-                    tx.instant();
-                }
-            }),
-    );
-
-    let recording_started = s.previews.recording_started_at(&d.id);
-    if let Some(started) = recording_started {
-        let secs = started.elapsed().as_secs();
-        let rec_label = format!("{:02}:{:02}", secs / 60, secs % 60);
-        let rec_id = d.id.clone();
-        let rec_name = d.name.clone();
-        actions = actions.child(
-            Button::new(ButtonKind::Danger, rec_label, ButtonStyle::COMPACT)
-                .icon(&icons::STOP, 12.0)
-                .leading_dot(p.accent(2))
-                .build(p)
-                .key("device-record")
-                .label("Stop recording")
-                .help("Stop recording and save video")
-                .on_press(move |s: &mut State, tx: &mut Tx| {
-                    s.toggle_recording(&rec_id, &rec_name);
-                    tx.instant();
-                }),
-        );
-    } else {
-        let rec_id = d.id.clone();
-        let rec_name = d.name.clone();
-        actions = actions.child(
-            Button::new(ButtonKind::Ghost, "", ButtonStyle::ICON)
-                .icon(&icons::RECORD, 16.0)
-                .build(p)
-                .key("device-record")
-                .label("Record screen")
-                .help("Record screen manually (1 GB total across devices)")
-                .on_press(move |s: &mut State, tx: &mut Tx| {
-                    s.toggle_recording(&rec_id, &rec_name);
-                    tx.instant();
-                }),
-        );
-    }
-
-    if !is_relay {
-        let is_ios = matches!(d.platform, Platform::Ios | Platform::EmulatorIos);
-        let installing = s.actions.is_installing(&d.id);
-        let inst_id = d.id.clone();
-        let inst_name = d.name.clone();
-        let inst_platform = d.platform;
-        actions = actions.child(
-            Button::new(ButtonKind::Ghost, "", ButtonStyle::ICON)
-                .icon(&icons::PACKAGE, 16.0)
-                .selected(installing)
-                .disabled(installing)
-                .build(p)
-                .key("device-install-app")
-                .label(if is_ios { "Install IPA" } else { "Install APK" })
-                .help(if is_ios {
-                    "Install .ipa app (or drag & drop onto screen)"
-                } else {
-                    "Install .apk app (or drag & drop onto screen)"
-                })
-                .on_press(move |_s: &mut State, tx: &mut Tx| {
-                    let ext = if is_ios { "ipa" } else { "apk" };
-                    let title = if is_ios {
-                        "Install iOS App (.ipa)"
-                    } else {
-                        "Install Android App (.apk)"
-                    };
-                    let opts = rune::FileDialogOptions {
-                        title: title.into(),
-                        ..Default::default()
-                    }
-                    .filter(if is_ios { "iOS App" } else { "Android App" }, &[ext]);
-                    let id = inst_id.clone();
-                    let name = inst_name.clone();
-                    tx.open_file(opts, move |s: &mut State, result, tx| {
-                        if let Ok(Some(path)) = result {
-                            s.install_package_file(&id, &name, inst_platform, path);
-                            tx.instant();
-                        }
-                    });
-                }),
-        );
-    }
-
-    let paste_id = d.id.clone();
-    actions = actions.child(
-        Button::new(ButtonKind::Ghost, "", ButtonStyle::ICON)
-            .icon(&icons::PASTE, 16.0)
-            .disabled(!s.input_active(&d.id))
-            .build(p)
-            .key("device-paste-clipboard")
-            .label("Paste clipboard to device")
-            .help("Send your computer clipboard text directly to the device")
-            .on_press(move |_s: &mut State, tx: &mut Tx| {
-                let id = paste_id.clone();
-                tx.read_clipboard(move |s: &mut State, content, tx| {
-                    let text = content.text().to_string();
-                    s.paste_clipboard_text(&id, &text);
-                    tx.instant();
-                });
-            }),
-    );
-
-    actions = actions.child(
-        Button::new(ButtonKind::Ghost, "", ButtonStyle::ICON)
-            .icon(&icons::KEYBOARD, 16.0)
-            .selected(s.keyboard_bar_open)
-            .build(p)
-            .key("toggle-keyboard-bar")
-            .label("Toggle quick text bar")
-            .help("Type text to device")
-            .on_press(|s: &mut State, tx: &mut Tx| {
-                s.keyboard_bar_open = !s.keyboard_bar_open;
-                tx.instant();
-            }),
-    );
-
-    if is_relay {
-        let id = d.id.clone();
+    if s.relays.contains_key(&d.id) {
         let (scope, active) = relay_scope_label(relay.unwrap_or(&RelayPhase::None), control);
         let is_p2p = s
             .preview_states
@@ -642,58 +483,163 @@ pub(super) fn stage_toolbar_actions(
             scope.to_string()
         };
         let tone = if is_p2p || active {
-            p.accent(4)
+            p.c.success
         } else {
             relay_tone(relay, p)
         };
-        actions = actions
-            .child(
-                status_pill(&pill_label, tone, tone.alpha(0.14), p.t.text)
-                    .key(format!("relay-scope-{}", d.id)),
-            )
-            .child(
-                Button::new(ButtonKind::Danger, "Disconnect", ButtonStyle::COMPACT)
-                    .icon(&icons::DISCONNECT, 14.0)
-                    .build(p)
-                    .label("Disconnect relay")
-                    .help("Disconnect relay session")
-                    .key(format!("disconnect-{}", d.id))
-                    .on_press(move |s: &mut State, tx: &mut Tx| {
-                        let mut confirm = false;
-                        if let Some(ctrl) = s.controls.get_mut(&id) {
-                            ctrl.prompt = if matches!(ctrl.prompt, ControlPrompt::Disconnect) {
-                                ControlPrompt::None
-                            } else {
-                                ControlPrompt::Disconnect
-                            };
-                            confirm = matches!(ctrl.prompt, ControlPrompt::Disconnect);
-                        }
-                        if confirm {
-                            tx.focus(format!("disconnect-cancel-{id}"), true);
-                        }
-                        tx.instant();
-                    }),
-            );
-    } else if !s.preview_states.get(&d.id).is_some_and(|pr| {
-        matches!(
-            pr.state.status,
-            PreviewStatus::PreparingDisplay | PreviewStatus::CaptureUnavailable(_)
-        )
-    }) {
-        // A working control socket does not mean video is live.
-        actions = actions.child(control_status_badge(d, control, p));
+        status_pill(p, &pill_label, tone).key(format!("relay-scope-{}", d.id))
+    } else if matches!(control, Some(ControlState::Rejected(_))) {
+        retry_control_button(d, p)
+    } else {
+        let (label, tone) = tile_status(s, d, p);
+        let (label, tone) = if preview.is_none() {
+            ("Connecting", p.c.warning)
+        } else {
+            (label, tone)
+        };
+        if label == "Live" {
+            row()
+                .key(format!("control-{}", d.id))
+                .items_center()
+                .gap(5.)
+                .child(dot(tone.icon, 6.))
+                .child(text(label).font(p.ty.text_xsmall).color(tone.fg))
+        } else {
+            status_pill(p, label, tone).key(format!("control-{}", d.id))
+        }
+    }
+}
+
+pub(super) fn stage_toolbar_actions(s: &State, d: &DeviceInfo, p: Palette) -> El {
+    let is_relay = s.relays.contains_key(&d.id);
+    let recording_started = s.previews.recording_started_at(&d.id);
+    let divider = || el().size(1.0, 18.0).fill(p.c.border_muted);
+    let action = |cmd: Command,
+                  glyph: &'static Icon,
+                  key: &str,
+                  label: &str,
+                  help: String,
+                  selected: bool| {
+        Button::new(ButtonKind::Ghost, "", ButtonStyle::ICON)
+            .icon(glyph, 16.)
+            .selected(selected)
+            .build(p)
+            .key(key)
+            .label(label)
+            .help(help)
+            .on_press(move |s: &mut State, tx: &mut Tx| run_command(s, cmd, tx))
+    };
+    let mut actions = row().items_center().gap(3.).child(action(
+        Command::Screenshot,
+        &icons::CAMERA,
+        "device-screenshot",
+        "Take screenshot",
+        shortcut("Copy screenshot and save to Desktop", "⇧S"),
+        false,
+    ));
+    if let Some(started) = recording_started {
+        let secs = started.elapsed().as_secs();
+        let rec_label = format!("{:02}:{:02}", secs / 60, secs % 60);
+        actions = actions.child(
+            Button::new(ButtonKind::Danger, rec_label, ButtonStyle::COMPACT)
+                .icon(&icons::STOP, 12.0)
+                .leading_dot(p.c.danger.fg)
+                .build(p)
+                .px(6.0)
+                .key("device-record")
+                .label("Stop recording")
+                .help(shortcut("Stop recording and save video", "⇧R"))
+                .on_press(|s: &mut State, tx: &mut Tx| run_command(s, Command::Record, tx)),
+        );
+    } else {
+        actions = actions.child(action(
+            Command::Record,
+            &icons::RECORD,
+            "device-record",
+            "Record screen",
+            shortcut("Record screen (1 GB total across devices)", "⇧R"),
+            false,
+        ));
+    }
+    actions = actions
+        .child(action(
+            Command::Type,
+            &icons::KEYBOARD,
+            "toggle-keyboard-bar",
+            "Toggle quick text bar",
+            shortcut("Type on device", "⇧T"),
+            s.keyboard_bar_open,
+        ))
+        .child(
+            Button::new(ButtonKind::Ghost, "", ButtonStyle::ICON)
+                .icon(&icons::MORE, 16.)
+                .selected(
+                    s.commands.mode == Some(CommandMode::More) || s.actions.is_installing(&d.id),
+                )
+                .build(p)
+                .key("device-more")
+                .label("More device actions")
+                .help("Install, paste, copy ID and more")
+                .on_press(|s: &mut State, tx: &mut Tx| open_commands(s, CommandMode::More, tx)),
+        );
+
+    if !is_relay && s.is_default_server(&s.device_server(&d.id)) {
+        let share_state = s
+            .remote_share_states
+            .get(&d.id)
+            .cloned()
+            .unwrap_or_default();
+        let (label, dot_color, selected) = match &share_state {
+            RemoteShareStatus::Waiting { .. } => ("Shared", Some(p.c.text_accent), true),
+            RemoteShareStatus::PendingApproval { .. } => ("Approve?", Some(p.c.warning.fg), true),
+            RemoteShareStatus::Active { transport, .. } if transport == "p2p" => {
+                ("Direct P2P", Some(p.c.success.fg), true)
+            }
+            RemoteShareStatus::Active { .. } => ("Guest Live", Some(p.c.success.fg), true),
+            RemoteShareStatus::ConnectingPeer => ("Connecting…", Some(p.c.warning.fg), true),
+            RemoteShareStatus::Connecting { .. } => ("Sharing…", Some(p.c.warning.fg), true),
+            RemoteShareStatus::Idle | RemoteShareStatus::Error { .. } => {
+                ("Share", None, s.share_open)
+            }
+        };
+        let mut btn = Button::new(ButtonKind::Ghost, label, ButtonStyle::COMPACT)
+            .icon(&icons::GLOBE, 16.0)
+            .selected(selected);
+        if let Some(color) = dot_color {
+            btn = btn.leading_dot(color);
+        }
+        actions = actions.child(divider()).child(
+            btn.build(p)
+                .px(8.)
+                .key("share-remote")
+                .label(format!("Share {} globally", d.name))
+                .help("Create a one-time E2EE invite link to share this device globally")
+                .on_press(|s: &mut State, tx: &mut Tx| run_command(s, Command::Share, tx)),
+        );
     }
 
-    if !show_right {
-        actions = actions.child(
-            Button::new(ButtonKind::Ghost, "", ButtonStyle::ICON)
-                .icon(&icons::INSPECTOR, 16.0)
+    if is_relay {
+        let id = d.id.clone();
+        actions = actions.child(divider()).child(
+            Button::new(ButtonKind::Danger, "Disconnect", ButtonStyle::COMPACT)
+                .icon(&icons::DISCONNECT, 14.0)
                 .build(p)
-                .key("reveal-inspector")
-                .label("Show inspector")
-                .help("Show inspector")
+                .label("Disconnect relay")
+                .help("Disconnect relay session")
+                .key(format!("disconnect-{}", d.id))
                 .on_press(move |s: &mut State, tx: &mut Tx| {
-                    s.reveal_inspector(compact);
+                    let mut confirm = false;
+                    if let Some(ctrl) = s.controls.get_mut(&id) {
+                        ctrl.prompt = if matches!(ctrl.prompt, ControlPrompt::Disconnect) {
+                            ControlPrompt::None
+                        } else {
+                            ControlPrompt::Disconnect
+                        };
+                        confirm = matches!(ctrl.prompt, ControlPrompt::Disconnect);
+                    }
+                    if confirm {
+                        tx.focus(format!("disconnect-cancel-{id}"), true);
+                    }
                     tx.instant();
                 }),
         );
@@ -701,42 +647,20 @@ pub(super) fn stage_toolbar_actions(
     actions
 }
 
-/// Quiet live-control status indicator for LAN devices; control stays active
-/// automatically, and only surfaces a Retry button if another teammate holds
-/// the exclusive control lease.
-fn control_status_badge(d: &DeviceInfo, control: Option<&ControlState>, p: Palette) -> El {
+fn retry_control_button(d: &DeviceInfo, p: Palette) -> El {
     let id = d.id.clone();
-    match control.cloned().unwrap_or_default() {
-        ControlState::Active => status_pill(
-            "Live",
-            p.accent(4),
-            p.accent(4).alpha(if p.dark { 0.16 } else { 0.12 }),
-            p.t.text,
-        )
-        .key(format!("control-{}", d.id)),
-        ControlState::Connecting | ControlState::Off => status_pill(
-            "Connecting…",
-            p.accent(3),
-            p.accent(3).alpha(if p.dark { 0.16 } else { 0.12 }),
-            p.t.text,
-        )
-        .key(format!("control-{}", d.id)),
-        ControlState::Rejected(_) => {
-            Button::new(ButtonKind::Danger, "Busy · Retry", ButtonStyle::COMPACT)
-                .leading_dot(p.accent(2))
-                .build(p)
-                .label(format!("Retry control for {}", d.name))
-                .key(format!("control-{}", d.id))
-                .on_press(move |s: &mut State, tx: &mut Tx| {
-                    s.apply_control(&id, true);
-                    tx.instant();
-                })
-        }
-    }
+    Button::new(ButtonKind::Danger, "Busy · Retry", ButtonStyle::COMPACT)
+        .leading_dot(p.c.danger.fg)
+        .build(p)
+        .label(format!("Retry control for {}", d.name))
+        .key(format!("control-{}", d.id))
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            s.apply_control(&id, true);
+            tx.instant();
+        })
 }
 
-/// Right inspector drawer (`Settings` / `Logs` / `Info`), modeled after
-/// Apple Device Hub's top-right 3-icon segmented inspector.
+/// Right inspector drawer (`Settings` / `Logs` / `Info`).
 pub(super) fn right_inspector(
     s: &State,
     selected: Option<&DeviceInfo>,
@@ -746,10 +670,9 @@ pub(super) fn right_inspector(
     let top = row()
         .w_full()
         .h(52.0)
-        .px(12.0)
+        .px(8.0)
         .items_center()
         .gap(8.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.hairline)
         .child(inspector_segmented_tabs(s, selected, p))
         .child(
             Button::new(ButtonKind::Ghost, "", ButtonStyle::ICON)
@@ -757,7 +680,7 @@ pub(super) fn right_inspector(
                 .build(p)
                 .key("toggle-inspector")
                 .label("Hide inspector")
-                .help("Hide inspector")
+                .help(shortcut("Hide inspector", "⇧B"))
                 .on_press(|s: &mut State, tx: &mut Tx| {
                     s.inspector_open = false;
                     tx.instant();
@@ -771,8 +694,9 @@ pub(super) fn right_inspector(
         let pane = match s.use_tab {
             UseTab::Dev => dev_section(s, d, input_active, p).key(format!("pane-dev-{}", d.id)),
             UseTab::Logs => logs_pane(s, d, p).key(format!("pane-logs-{}", d.id)),
-            UseTab::Input => info_pane(s, d, preview, is_relay, input_active, p)
-                .key(format!("pane-info-{}", d.id)),
+            UseTab::Info => {
+                info_pane(s, d, preview, is_relay, p).key(format!("pane-info-{}", d.id))
+            }
         };
         col()
             .w_full()
@@ -791,8 +715,8 @@ pub(super) fn right_inspector(
             .padding(20.0)
             .child(
                 text("No device selected")
-                    .font(CAPTION)
-                    .color(p.t.text_secondary),
+                    .font(p.ty.text_xsmall)
+                    .color(p.c.text_muted),
             )
     };
 
@@ -802,29 +726,22 @@ pub(super) fn right_inspector(
         .max_w(width)
         .h_full()
         .min_h(0.0)
-        .fill(p.sidebar_bg)
-        .border_sides([0.0, 0.0, 0.0, 1.0], p.hairline)
+        .fill(p.c.bg_base)
+        .radius(p.radius.xl)
+        .clip_rounded(p.radius.xl)
+        .border(1., p.c.border_muted)
         .child(top)
         .child(body)
 }
 
-/// 3-icon segmented switcher: `[Sliders (Dev) | Terminal (Logs) | Info]`.
+/// Segmented switcher: `[Sliders (Dev) | Terminal (Logs) | Info]`.
 fn inspector_segmented_tabs(s: &State, selected: Option<&DeviceInfo>, p: Palette) -> El {
-    let t = p.t;
-    let mut track = row()
-        .grow(1.0)
-        .h(36.0)
-        .padding(3.0)
-        .gap(3.0)
-        .radius(10.0)
-        .continuous_corners()
-        .fill(t.control_track)
-        .border(1.0, p.hairline);
-
+    let t = &p.c;
+    let mut track = row().grow(1.0).h(32.).gap(2.);
     let tabs: &[(UseTab, &str, &'static Icon)] = &[
+        (UseTab::Info, "Info", &icons::INFO),
         (UseTab::Dev, "Dev", &icons::SLIDERS),
         (UseTab::Logs, "Logs", &icons::TERMINAL),
-        (UseTab::Input, "Info", &icons::INFO),
     ];
 
     for &(tab, label, glyph) in tabs {
@@ -832,20 +749,30 @@ fn inspector_segmented_tabs(s: &State, selected: Option<&DeviceInfo>, p: Palette
         let selected_id = selected.map(|d| d.id.clone());
         let selected_platform = selected.map(|d| d.platform);
         let mut item = el()
+            .key(format!("tab-{label}"))
             .role("tab")
             .label(label)
             .help(label)
             .checked(active)
             .focusable(true)
             .press_on_return()
-            .focus_ring(1.5, 1.0, p.accent(0))
+            .focus_ring(1.5, 1.0, p.c.border_focus)
             .grow(1.0)
             .h_full()
             .min_w(0.0)
-            .radius(7.0)
-            .continuous_corners()
+            .radius(p.radius.md)
             .center()
-            .child(icon(glyph, 16.0).color(if active { t.text } else { t.text_secondary }))
+            .child(
+                row()
+                    .items_center()
+                    .gap(4.0)
+                    .child(icon(glyph, 14.0).color(if active { t.text_base } else { t.text_muted }))
+                    .child(text(label).font(p.ty.text_xsmall).color(if active {
+                        t.text_base
+                    } else {
+                        t.text_muted
+                    })),
+            )
             .on_press(move |s: &mut State, tx: &mut Tx| {
                 s.use_tab = tab;
                 if tab == UseTab::Dev
@@ -865,51 +792,29 @@ fn inspector_segmented_tabs(s: &State, selected: Option<&DeviceInfo>, p: Palette
                 tx.instant();
             });
         if active {
-            item = item
-                .fill(p.group_card)
-                .border_gradient(1.0, p.border_top, p.border_bottom)
-                .shadow(1.0, 3.0, t.shadow_soft);
+            item = item.fill(t.layer_02);
         } else {
-            item = item.hover(t.hover).press(t.press);
+            item = item.hover(t.hover).press(t.pressed);
         }
         track = track.child(item);
     }
     track
 }
 
-/// Inspector "Info" tab: Device details grouped card + Type on device card.
+/// Device details and measured stream statistics. Keep input in the stage.
 fn info_pane(
     s: &State,
     d: &DeviceInfo,
     preview: Option<&TilePreview>,
     is_relay: bool,
-    input_active: bool,
     p: Palette,
 ) -> El {
-    let t = p.t;
-    let mut pane = col().w_full().grow(1.0).min_w(0.0).min_h(0.0).gap(12.0);
-
-    // Type text card
-    let composer = col()
-        .key(format!("info-composer-{}", d.id))
+    let pane = col()
         .w_full()
-        .min_w(0.0)
-        .padding(14.0)
-        .gap(10.0)
-        .radius(12.0)
-        .continuous_corners()
-        .fill(p.group_card)
-        .border(1.0, p.hairline)
-        .child(text("Type on device").font(CAPTION).color(t.text_secondary))
-        .child(if let Some(control) = s.controls.get(&d.id) {
-            text_row(d, control, input_active, p)
-        } else {
-            text("Connect device to type")
-                .font(CAPTION)
-                .color(t.text_secondary)
-        });
-    pane = pane.child(composer);
-
+        .grow(1.)
+        .min_w(0.)
+        .min_h(0.)
+        .scroll(ScrollSpec::default());
     let (screen_w, screen_h) = preview
         .and_then(|pr| pr.state.screen)
         .unwrap_or((d.screen_width, d.screen_height));
@@ -919,35 +824,39 @@ fn info_pane(
         compact_stream_label(preview)
     };
 
+    let heading = |label: &str| text(label).font(p.ty.ui_compact).color(p.c.text_base);
     let mut specs = col()
         .key(format!("info-specs-{}", d.id))
         .w_full()
-        .min_w(0.0)
-        .padding(14.0)
-        .gap(8.0)
-        .radius(12.0)
-        .continuous_corners()
-        .fill(p.group_card)
-        .border(1.0, p.hairline)
-        .child(spec_row(
-            "Platform",
-            match &d.os_version {
-                Some(v) if !v.is_empty() => format!("{} {v}", platform_label(d.platform)),
-                _ => platform_label(d.platform).to_string(),
-            },
-            p,
-        ));
-
+        .min_w(0.)
+        .px(4.)
+        .gap(4.)
+        .child(heading("Device"));
     if let Some(model) = display_model(d.model.as_deref()) {
         specs = specs.child(spec_row("Model", model.to_string(), p));
     }
+    let platform = platform_label(d.platform);
+    let system = match d.os_version.as_deref().filter(|v| !v.is_empty()) {
+        Some(v) => format!("{platform} {v}"),
+        None => platform.to_string(),
+    };
+    specs = specs.child(spec_row("System", system, p));
     if screen_w > 0 && screen_h > 0 {
-        specs = specs.child(spec_row("Display", format!("{screen_w} × {screen_h}"), p));
+        specs = specs.child(metric_row(
+            "Display",
+            format!("{screen_w} × {screen_h}"),
+            "",
+            p,
+        ));
     }
     if let Some(battery) = d.battery_level {
         let pct = (battery.clamp(0.0, 1.0) * 100.0).round() as u32;
         specs = specs.child(spec_row("Battery", format!("{pct}%"), p));
     }
+    specs = specs
+        .child(el().h(8.))
+        .child(heading("Connection"))
+        .child(spec_row("Status", stream_text, p));
     if !is_relay && let Some(server) = s.server_label(&d.id) {
         specs = specs.child(spec_row("Host", server, p));
     }
@@ -960,23 +869,131 @@ fn info_pane(
             };
         specs = specs.child(spec_row("Transport", transport_label.to_string(), p));
     }
-    specs = specs
-        .child(el().w_full().h(1.0).fill(p.hairline))
-        .child(spec_row("Stream", stream_text, p))
-        .child(spec_row("Device ID", d.id.clone(), p));
-
+    let live = preview
+        .filter(|pr| pr.state.status == PreviewStatus::Live && pr.state.decode_error.is_none());
+    if let Some(pr) = live
+        && let Some(sample) = pr.state.sample.filter(|v| v.at.elapsed().as_secs() < 4)
+    {
+        specs = specs
+            .child(metric_row(
+                "Frame rate",
+                format!("{:.1}", sample.fps),
+                "fps",
+                p,
+            ))
+            .child(metric_row(
+                "Video bitrate",
+                format!("{:.2}", sample.mbps),
+                "Mbps",
+                p,
+            ))
+            .child(
+                metric_row("Decode delay", format!("{:.1}", sample.delay_ms), "ms", p)
+                    .help("Local decode queue and processing time, averaged over the last sample"),
+            );
+    }
     if let Some(dropped) = s.controls.get(&d.id).map(|c| c.dropped).filter(|&n| n > 0) {
         specs = specs.child(
             text(format!("{dropped} input events dropped"))
+                .key("info-input-dropped")
                 .w_full()
                 .min_w(0.0)
                 .h(18.0)
-                .font(MONO_CAPTION)
-                .color(p.accent(3))
+                .font(p.ty.text_xsmall)
+                .color(p.c.warning.fg)
                 .truncate(),
         );
     }
 
+    let expanded = s.advanced_details;
+    specs = specs.child(el().h(8.)).child(
+        row()
+            .w_full()
+            .h(32.)
+            .gap(6.)
+            .items_center()
+            .radius(p.radius.md)
+            .key("advanced-details")
+            .role("button")
+            .focusable(true)
+            .press_on_return()
+            .focus_ring(1.5, 0., p.c.border_focus)
+            .hover(p.c.hover)
+            .label(if expanded {
+                "Hide advanced details"
+            } else {
+                "Show advanced details"
+            })
+            .on_press(|s: &mut State, tx: &mut Tx| {
+                s.advanced_details = !s.advanced_details;
+                if s.advanced_details {
+                    tx.scroll_into_view("advanced-content");
+                }
+                tx.instant();
+            })
+            .child(
+                icon(
+                    if expanded {
+                        &icons::CHEVRON_DOWN
+                    } else {
+                        &icons::NEXT
+                    },
+                    14.,
+                )
+                .color(p.c.icon_muted),
+            )
+            .child(
+                text("Advanced details")
+                    .font(p.ty.text_xsmall)
+                    .color(p.c.text_muted),
+            ),
+    );
+    if expanded {
+        let mut details = col()
+            .key("advanced-content")
+            .w_full()
+            .min_w(0.)
+            .gap(4.)
+            .child(
+                row()
+                    .w_full()
+                    .items_center()
+                    .child(
+                        text("Device ID")
+                            .font(p.ty.text_xsmall)
+                            .color(p.c.text_muted),
+                    )
+                    .child(spacer())
+                    .child(overview::copy_id_button(d, p)),
+            )
+            .child(
+                text(d.id.clone())
+                    .key("info-device-id")
+                    .w_full()
+                    .min_w(0.)
+                    .font(p.ty.mono)
+                    .color(p.c.text_base)
+                    .wrap_anywhere(),
+            );
+        if let Some(hint) = live.and_then(|pr| pr.state.hint.as_ref()) {
+            details = details
+                .child(el().h(4.))
+                .child(
+                    text("Encoder target")
+                        .font(p.ty.text_xsmall)
+                        .color(p.c.text_muted),
+                )
+                .child(
+                    text(hint_summary(hint))
+                        .w_full()
+                        .min_w(0.)
+                        .wrap()
+                        .font(p.ty.mono)
+                        .color(p.c.text_base),
+                );
+        }
+        specs = specs.child(details);
+    }
     pane.child(specs)
 }
 
@@ -994,43 +1011,51 @@ fn compact_stream_label(preview: Option<&TilePreview>) -> String {
         PreviewStatus::Waiting => "Waiting for video…".to_string(),
         PreviewStatus::CaptureUnavailable(_) => "Capture unavailable".to_string(),
         PreviewStatus::Ended(reason) => format!("Ended · {reason}"),
-        PreviewStatus::Live => {
-            let frames = if preview.state.decoded >= 10_000 {
-                format!("{:.1}k", preview.state.decoded as f64 / 1000.0)
-            } else {
-                preview.state.decoded.to_string()
-            };
-            match &preview.state.hint {
-                Some(hint) => format!("Live · {} fps · {frames}", hint.max_fps),
-                None => format!("Live · {frames} frames"),
-            }
-        }
+        PreviewStatus::Live => "Live".into(),
     }
 }
 
 fn spec_row(label: &str, value: String, p: Palette) -> El {
+    let content = text(value.clone()).font(p.ty.ui_compact.features("'tnum' 1"));
+    info_field(label, content.help_when_truncated(value), p)
+}
+
+fn metric_row(label: &str, mut value: String, unit: &str, p: Palette) -> El {
+    // Preserve the complete reading as one accessible, right-aligned string.
+    let start = value.len() + 1;
+    if !unit.is_empty() {
+        value.push(' ');
+        value.push_str(unit);
+    }
+    let mut content = text(value.clone()).font(p.ty.mono);
+    if !unit.is_empty() {
+        content = content.spans([rune::Span::new(start, value.len()).color(p.c.text_muted)]);
+    }
+    info_field(label, content.help_when_truncated(value), p)
+}
+
+fn info_field(label: &str, content: El, p: Palette) -> El {
     row()
+        .key(format!("info-field-{label}"))
         .w_full()
         .min_w(0.0)
         .h(24.0)
         .items_center()
         .gap(10.0)
-        .child(text(label).font(CAPTION).color(p.t.text_secondary))
+        .child(text(label).font(p.ty.text_xsmall).color(p.c.text_muted))
         .child(
-            text(value.clone())
-                .font(MONO_CAPTION)
-                .color(p.t.text)
+            content
+                .color(p.c.text_base.mix(p.c.text_muted, 0.25))
                 .align(rune::Align::End)
                 .grow(1.0)
                 .min_w(0.0)
-                .truncate()
-                .help_when_truncated(value),
+                .truncate(),
         )
 }
 
 /// Live device logcat / iOS syslog viewer inside the right inspector.
 fn logs_pane(s: &State, d: &DeviceInfo, p: Palette) -> El {
-    let t = p.t;
+    let t = &p.c;
     let query = s.logs_search.text.trim().to_ascii_lowercase();
     let lines: Vec<String> = s
         .preview_states
@@ -1054,8 +1079,8 @@ fn logs_pane(s: &State, d: &DeviceInfo, p: Palette) -> El {
         .gap(8.0)
         .child(
             text(format!("{count} line{}", plural(count)))
-                .font(MONO_CAPTION)
-                .color(t.text_secondary),
+                .font(p.ty.text_xsmall)
+                .color(t.text_muted),
         )
         .child(spacer())
         .child(
@@ -1074,50 +1099,47 @@ fn logs_pane(s: &State, d: &DeviceInfo, p: Palette) -> El {
                 }),
         );
 
-    let filter_box = row()
-        .w_full()
-        .min_w(0.0)
-        .h(34.0)
-        .px(10.0)
-        .items_center()
-        .gap(8.0)
-        .radius(9.0)
-        .continuous_corners()
-        .fill(t.control_track)
-        .border(1.0, p.hairline)
-        .focus_within_ring(1.5, 1.0, p.accent(0))
-        .child(icon(&icons::SEARCH, 15.0).color(t.text_secondary))
-        .child(
-            text_input(&s.logs_search, FIELD_TEXT)
-                .key("logs-filter")
-                .label("Filter logs")
-                .single_line()
-                .placeholder("Filter logs…", t.text_secondary)
-                .color(t.text)
-                .grow(1.0)
-                .min_w(0.0)
-                .on_edit(|s: &mut State| &mut s.logs_search),
-        );
+    let filter_box = input_frame(
+        p,
+        row()
+            .w_full()
+            .min_w(0.0)
+            .h(34.0)
+            .px(10.0)
+            .items_center()
+            .gap(8.0),
+    )
+    .child(icon(&icons::SEARCH, 15.0).color(t.text_muted))
+    .child(
+        text_input(&s.logs_search, p.ty.ui)
+            .key("logs-filter")
+            .label("Filter logs")
+            .single_line()
+            .placeholder("Filter logs…", t.text_muted)
+            .color(t.text_base)
+            .grow(1.0)
+            .min_w(0.0)
+            .on_edit(|s: &mut State| &mut s.logs_search),
+    );
 
     let list = if lines.is_empty() {
         el().w_full()
             .grow(1.0)
             .min_w(0.0)
             .min_h(100.0)
-            .radius(10.0)
-            .continuous_corners()
-            .fill(p.console_bg)
-            .border(1.0, p.hairline)
+            .radius(p.radius.lg)
+            .fill(p.c.bg_deep)
+            .border(1.0, p.c.border_muted)
             .center()
             .child(
                 col()
                     .items_center()
                     .gap(6.0)
-                    .child(icon(&icons::TERMINAL, 18.0).color(t.text_secondary.alpha(0.6)))
+                    .child(icon(&icons::TERMINAL, 18.0).color(t.text_faint))
                     .child(
                         text("No device logs yet")
-                            .font(CAPTION)
-                            .color(t.text_secondary),
+                            .font(p.ty.text_xsmall)
+                            .color(t.text_muted),
                     ),
             )
     } else {
@@ -1128,8 +1150,8 @@ fn logs_pane(s: &State, d: &DeviceInfo, p: Palette) -> El {
                     .key(format!("log-{}-{idx}", d.id))
                     .w_full()
                     .min_w(0.0)
-                    .font(MONO_CAPTION)
-                    .color(Color::srgba_u8(220, 226, 236, 255))
+                    .font(p.ty.mono)
+                    .color(p.c.text_base)
                     .wrap(),
             );
         }
@@ -1138,10 +1160,9 @@ fn logs_pane(s: &State, d: &DeviceInfo, p: Palette) -> El {
             .grow(1.0)
             .min_w(0.0)
             .min_h(100.0)
-            .radius(10.0)
-            .continuous_corners()
-            .fill(p.console_bg)
-            .border(1.0, p.hairline)
+            .radius(p.radius.lg)
+            .fill(p.c.bg_deep)
+            .border(1.0, p.c.border_muted)
             .scroll(ScrollSpec::default())
             .scroll_edge_fade(14.0)
             .child(inner)
@@ -1176,10 +1197,9 @@ fn control_confirm_banner(s: &State, d: &DeviceInfo, server: &str, p: Palette) -
         .gap(10.0)
         .px(12.0)
         .py(8.0)
-        .radius(10.0)
-        .continuous_corners()
-        .fill(p.accent(3).alpha(if p.dark { 0.14 } else { 0.12 }))
-        .border(1.0, p.accent(3).alpha(0.35))
+        .radius(p.radius.lg)
+        .fill(p.c.warning.bg)
+        .border(1.0, p.c.warning.border)
         .role("dialog")
         .label(question.clone())
         .focus_return(format!("control-{}", d.id))
@@ -1189,8 +1209,8 @@ fn control_confirm_banner(s: &State, d: &DeviceInfo, server: &str, p: Palette) -
         })
         .child(
             text(question.clone())
-                .font(CAPTION)
-                .color(p.t.text)
+                .font(p.ty.text_xsmall)
+                .color(p.c.text_base)
                 .grow(1.0)
                 .min_w(0.0)
                 .truncate()
@@ -1229,10 +1249,9 @@ fn disconnect_confirm_banner(d: &DeviceInfo, p: Palette) -> El {
         .gap(10.0)
         .px(12.0)
         .py(8.0)
-        .radius(10.0)
-        .continuous_corners()
-        .fill(p.accent(2).alpha(if p.dark { 0.14 } else { 0.10 }))
-        .border(1.0, p.accent(2).alpha(0.35))
+        .radius(p.radius.lg)
+        .fill(p.c.danger.bg)
+        .border(1.0, p.c.danger.border)
         .role("dialog")
         .label("Disconnect remote session?")
         .focus_return(format!("disconnect-{}", d.id))
@@ -1244,8 +1263,8 @@ fn disconnect_confirm_banner(d: &DeviceInfo, p: Palette) -> El {
         })
         .child(
             text("Disconnect this remote session? The one-time code cannot be reused.")
-                .font(CAPTION)
-                .color(p.t.text)
+                .font(p.ty.text_xsmall)
+                .color(p.c.text_base)
                 .grow(1.0)
                 .min_w(0.0)
                 .truncate(),
@@ -1281,15 +1300,14 @@ fn busy_banner(d: &DeviceInfo, reason: &str, p: Palette) -> El {
         .gap(10.0)
         .px(12.0)
         .py(8.0)
-        .radius(10.0)
-        .continuous_corners()
-        .fill(p.accent(2).alpha(if p.dark { 0.12 } else { 0.09 }))
-        .border(1.0, p.accent(2).alpha(0.32))
-        .child(icon(&icons::ALERT, 14.0).color(p.accent(2)))
+        .radius(p.radius.lg)
+        .fill(p.c.danger.bg)
+        .border(1.0, p.c.danger.border)
+        .child(icon(&icons::ALERT, 14.0).color(p.c.danger.fg))
         .child(
             text(format!("Device in use · {reason}"))
-                .font(CAPTION)
-                .color(p.t.text)
+                .font(p.ty.text_xsmall)
+                .color(p.c.text_base)
                 .grow(1.0)
                 .min_w(0.0)
                 .truncate()
@@ -1322,37 +1340,28 @@ fn attach_input(screen: El, id: &str) -> El {
     })
 }
 
-/// Text composer shared by the Info tab and the floating quick-text bar.
-pub(super) fn text_row(
-    d: &DeviceInfo,
-    control: &TileControl,
-    input_active: bool,
-    p: Palette,
-) -> El {
-    let t = p.t;
+/// Inline text input above the hardware keys.
+fn text_row(d: &DeviceInfo, control: &TileControl, input_active: bool, p: Palette) -> El {
+    let t = &p.c;
     let edit_id = d.id.clone();
     let submit_id = d.id.clone();
     let send_id = d.id.clone();
     let can_send = input_active && !control.text.text.trim().is_empty();
     let field = row()
-        .grow(1.0)
-        .min_w(0.0)
-        .h(36.0)
-        .px(11.0)
+        .grow(1.)
+        .min_w(0.)
+        .h(36.)
+        .px(9.)
         .items_center()
-        .radius(9.0)
-        .continuous_corners()
-        .fill(t.control_track)
-        .border(1.0, p.hairline)
-        .hover_border(t.text_secondary.alpha(0.5))
-        .focus_within_ring(1.5, 1.0, p.accent(0))
+        .radius(p.radius.md)
+        .focus_within_ring(1., 0., t.border_focus)
         .child(
-            text_input(&control.text, FIELD_TEXT)
+            text_input(&control.text, p.ty.ui_compact)
                 .key(format!("text-{}", d.id))
                 .label(format!("Text input for {}", d.name))
                 .single_line()
-                .placeholder("Type text to send…", t.text_secondary)
-                .color(t.text)
+                .placeholder("Type text to send…", t.text_faint)
+                .color(t.text_base)
                 .grow(1.0)
                 .min_w(0.0)
                 .on_edit(move |s: &mut State| {
@@ -1430,18 +1439,35 @@ fn screen_hint(
         ),
         PreviewStatus::Live => (
             "Live".to_string(),
-            format!("{} frames decoded", preview.state.decoded),
+            "Waiting for the first display frame".into(),
         ),
         PreviewStatus::Ended(reason) => ("Session ended".to_string(), reason.clone()),
     }
 }
 
-pub(super) fn tile_status(s: &State, d: &DeviceInfo, p: Palette) -> (&'static str, Color) {
+pub(super) fn tile_status(s: &State, d: &DeviceInfo, p: Palette) -> (&'static str, StateColors) {
     let preview = s.preview_states.get(&d.id);
     if s.relays.contains_key(&d.id) {
         relay_status(preview.and_then(|pr| pr.relay()), p)
+    } else if d.status != DeviceStatus::Offline
+        && let Some(pr) = preview
+        && (s.focused.as_deref() == Some(d.id.as_str())
+            || matches!(pr.control(), ControlState::Active))
+    {
+        match (&pr.state.status, pr.control()) {
+            _ if pr.state.decode_error.is_some() => ("No video", p.c.danger),
+            (PreviewStatus::Ended(_), _) => ("Ended", neutral_status(p)),
+            (PreviewStatus::PreparingDisplay, _) => ("Preparing", p.c.warning),
+            (PreviewStatus::CaptureUnavailable(_), _) => ("No video", p.c.danger),
+            (_, ControlState::Rejected(_)) => ("In Use", p.c.warning),
+            (PreviewStatus::Live, ControlState::Active) => ("Live", p.c.success),
+            (PreviewStatus::Live, ControlState::Off) if d.status == DeviceStatus::Busy => {
+                ("In Use", p.c.warning)
+            }
+            (PreviewStatus::Live, ControlState::Off) => ("Viewing", p.c.info),
+            _ => ("Connecting", p.c.warning),
+        }
     } else {
-        let (label, accent) = status_label(d.status);
-        (label, p.accent(accent))
+        status_label(d.status, p)
     }
 }

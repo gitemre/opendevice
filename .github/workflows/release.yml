@@ -191,6 +191,7 @@ jobs:
           install -m 755 target/release/device-farm-agent "$DEB_ROOT/opt/opendevice/device-farm-agent"
           install -m 755 target/release/farm-cli "$DEB_ROOT/opt/opendevice/farm-cli"
           install -m 644 target/tools/android/scrcpy-server.jar "$DEB_ROOT/opt/opendevice/scrcpy-server.jar"
+          install -m 644 crates/farm-wall/assets/fonts/OpenMono-OFL.txt "$DEB_ROOT/opt/opendevice/OpenMono-OFL.txt"
           ln -s /opt/opendevice/farm "$DEB_ROOT/usr/bin/farm"
           ln -s /opt/opendevice/farm-cli "$DEB_ROOT/usr/bin/farm-cli"
           install -m 644 packaging/linux/opendevice.desktop "$DEB_ROOT/usr/share/applications/opendevice.desktop"
@@ -217,7 +218,7 @@ jobs:
           rm -rf "$TAR_ROOT"
           mkdir -p "$TAR_ROOT"
           cp target/release/farm target/release/device-farm-agent target/release/farm-cli "$TAR_ROOT/"
-          cp target/tools/android/scrcpy-server.jar README.md LICENSE "$TAR_ROOT/"
+          cp target/tools/android/scrcpy-server.jar README.md LICENSE crates/farm-wall/assets/fonts/OpenMono-OFL.txt "$TAR_ROOT/"
           tar -C target -czf target/OpenDevice-linux-x64.tar.gz opendevice-linux-x64
 
       - name: Upload Linux release artifacts

@@ -21,6 +21,7 @@ subtle = { workspace = true }
 rune = { workspace = true, features = ["tooling"] }
 # OpenCode's design language (tokens, fonts, icons) as a Rune theme.
 rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "adbf9107d950adb48d37ef40153ec8e918a2b6fa" }
+rune-kit-core = { default-features = false, git = "https://github.com/anomalyco/rune", rev = "adbf9107d950adb48d37ef40153ec8e918a2b6fa" }
 
 # Async runtime + WebSocket client for the preview connections
 tokio = { workspace = true }

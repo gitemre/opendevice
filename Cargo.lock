@@ -988,6 +988,7 @@ dependencies = [
  "mainline",
  "openh264",
  "rune",
+ "rune-kit-core",
  "rune-theme-opencode",
  "rustls",
  "rusty_h265",

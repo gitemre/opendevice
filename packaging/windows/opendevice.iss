@@ -51,6 +51,7 @@ Source: "{#StageDir}\scrcpy-server.jar"; DestDir: "{app}"; Flags: ignoreversion 
 Source: "{#StageDir}\OpenDevice.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#StageDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#StageDir}\OpenMono-OFL.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\OpenDevice"; Filename: "{app}\farm.exe"; IconFilename: "{app}\OpenDevice.ico"

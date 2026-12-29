@@ -12,46 +12,57 @@ pub(super) enum ChipKind {
 
 /// Compact pill resolved from a semantic tone.
 pub(super) fn tone_chip(kind: ChipKind, label: impl Into<String>, p: Palette) -> El {
-    let (fg, bg) = match kind {
-        ChipKind::Neutral => (p.t.text_secondary, p.t.control_track),
-        ChipKind::Success => (
-            p.accent(4),
-            p.accent(4).alpha(if p.dark { 0.14 } else { 0.12 }),
-        ),
-        ChipKind::Warning => (
-            p.accent(3),
-            p.accent(3).alpha(if p.dark { 0.14 } else { 0.12 }),
-        ),
+    let tone = match kind {
+        ChipKind::Neutral => neutral_status(p),
+        ChipKind::Success => p.c.success,
+        ChipKind::Warning => p.c.warning,
     };
-    chip(label, fg, bg)
-}
-
-pub(super) fn chip(label: impl Into<String>, fg: Color, bg: Color) -> El {
     el().h(22.0)
-        .px(8.0)
-        .radius(11.0)
-        .continuous_corners()
-        .fill(bg)
+        .px(7.0)
+        .radius(p.radius.sm)
+        .fill(tone.bg)
         .center()
         .max_w_full()
         .shrink()
-        .child(text(label.into()).font(CAPTION).color(fg).truncate())
+        .child(
+            text(label.into())
+                .font(p.ty.text_xsmall_medium)
+                .color(badge_ink(p, tone))
+                .truncate(),
+        )
 }
 
 pub(super) fn dot(c: Color, size: f32) -> El {
     el().size(size, size).radius(size / 2.0).fill(c)
 }
 
-/// Crisp status pill with a subtle live indicator dot.
-pub(super) fn status_pill(label: &str, color: Color, bg: Color, ink: Color) -> El {
+pub(super) fn neutral_status(p: Palette) -> StateColors {
+    StateColors {
+        fg: p.c.text_muted,
+        bg: p.c.layer_02,
+        border: p.c.border_muted,
+        icon: p.c.icon_muted,
+    }
+}
+
+// The light theme's yellow foreground fades into its pale badge background at 12 pt.
+// Retain the semantic background and dot, with the kit's regular text ink in light mode.
+fn badge_ink(p: Palette, tone: StateColors) -> Color {
+    if p.dark { tone.fg } else { p.c.text_base }
+}
+
+pub(super) fn status_pill(p: Palette, label: &str, tone: StateColors) -> El {
     row()
         .items_center()
         .gap(5.0)
         .h(22.0)
         .px(8.0)
-        .radius(11.0)
-        .continuous_corners()
-        .fill(bg)
-        .child(dot(color, 6.0))
-        .child(text(label).font(CAPTION).color(ink))
+        .radius(p.radius.sm)
+        .fill(tone.bg)
+        .child(dot(tone.icon, 6.0))
+        .child(
+            text(label)
+                .font(p.ty.text_xsmall_medium)
+                .color(badge_ink(p, tone)),
+        )
 }

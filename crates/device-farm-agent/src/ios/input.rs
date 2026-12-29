@@ -32,8 +32,7 @@ use crate::ios::transport::{HidRequest, IosButton, IosHidSession};
 pub const GESTURE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Upper bound on tracked ignored secondary pointers.
 pub const MAX_IGNORED_POINTERS: usize = 5;
-/// Minimum contact time before an `Up`, so an extremely fast click still
-/// registers as a tap on the device.
+/// Keep the existing timing for moving gestures.
 pub const MIN_CONTACT: Duration = Duration::from_millis(20);
 /// Bottom home-indicator band (bottom 6.5% of the screen). Apple's CoreDevice
 /// virtual `mainTouchscreen` HID does not trigger SpringBoard's bezel home-bar
@@ -77,6 +76,7 @@ struct GestureState {
 #[derive(Debug)]
 struct ActiveGesture {
     pointer_id: i32,
+    moved: bool,
     last: (u16, u16),
     started: Instant,
     start_norm: (f32, f32),
@@ -262,9 +262,21 @@ impl IosInput {
             // A duplicate Down for the active pointer is a no-op.
             return None;
         }
+        // Service checks and the first USB write can take longer than an entire
+        // mouse click. Count contact time only after the write has completed.
+        if let Some(warning) = self
+            .send(HidRequest::Contact {
+                x: point.0,
+                y: point.1,
+            })
+            .await
+        {
+            return Some(warning);
+        }
         let now = Instant::now();
         self.gesture.active = Some(ActiveGesture {
             pointer_id,
+            moved: false,
             last: point,
             started: now,
             start_norm: norm,
@@ -273,11 +285,7 @@ impl IosInput {
             bottom_edge_swipe: false,
             edge_fired: false,
         });
-        self.send(HidRequest::Contact {
-            x: point.0,
-            y: point.1,
-        })
-        .await
+        None
     }
 
     fn push_ignored(&mut self, pointer_id: i32) {
@@ -344,6 +352,7 @@ impl IosInput {
         if active.last == point {
             return None;
         }
+        active.moved = true;
         active.last = point;
         self.send(HidRequest::Contact {
             x: point.0,
@@ -352,12 +361,7 @@ impl IosInput {
         .await
     }
 
-    async fn up(
-        &mut self,
-        pointer_id: i32,
-        point: (u16, u16),
-        norm: (f32, f32),
-    ) -> Option<String> {
+    async fn up(&mut self, pointer_id: i32, point: (u16, u16), norm: (f32, f32)) -> Option<String> {
         if let Some(index) = self
             .gesture
             .ignored
@@ -390,8 +394,8 @@ impl IosInput {
         // Bottom-edge upward swipe → Indigo Home (quick flick) or App Switcher
         // (drag up and hold steady). Also catches ultra-fast flicks that skip
         // intermediate Move frames.
-        let fast_flick = !active.bottom_edge_swipe
-            && is_bottom_edge_upward_swipe(active.start_norm, norm);
+        let fast_flick =
+            !active.bottom_edge_swipe && is_bottom_edge_upward_swipe(active.start_norm, norm);
         if active.bottom_edge_swipe || fast_flick {
             if fast_flick
                 && let Some(warning) = self
@@ -413,11 +417,14 @@ impl IosInput {
                 .await;
         }
 
-        // A very fast click still needs a minimum contact for the device to
-        // classify it as a tap.
-        let elapsed = active.started.elapsed();
-        if elapsed < MIN_CONTACT {
-            tokio::time::sleep(MIN_CONTACT - elapsed).await;
+        // Match explicit taps for clicks, without slowing down swipes or holds.
+        let minimum = if active.moved {
+            MIN_CONTACT
+        } else {
+            super::transport::TAP_HOLD
+        };
+        if active.started.elapsed() < minimum {
+            tokio::time::sleep_until(active.started + minimum).await;
         }
         self.send(HidRequest::Release {
             x: point.0,
@@ -684,6 +691,46 @@ mod tests {
                 HidRequest::Release { x: 32768, y: 32768 },
             ]
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn idle_write_latency_does_not_count_toward_the_tap() {
+        struct SlowContact;
+        impl IosHidSession for SlowContact {
+            fn send(&self, request: HidRequest) -> crate::ios::TransportFuture<'_, ()> {
+                Box::pin(async move {
+                    if matches!(request, HidRequest::Contact { .. }) {
+                        tokio::time::sleep(Duration::from_millis(80)).await;
+                    }
+                    Ok(())
+                })
+            }
+            fn close(&self) -> crate::ios::TransportFuture<'_, ()> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+        let mut input = IosInput::new(std::sync::Arc::new(SlowContact));
+        for wait in [0, 30] {
+            tokio::time::advance(Duration::from_secs(wait)).await;
+            input.handle(&pointer(InputKind::Down, 0.5, 0.5, -1)).await;
+            let sent = Instant::now();
+            input.handle(&pointer(InputKind::Up, 0.5, 0.5, -1)).await;
+            assert_eq!(sent.elapsed(), Duration::from_millis(50));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn quick_drag_keeps_its_existing_release_timing() {
+        let (mut input, _) = input().await;
+        let start = Instant::now();
+        for (kind, x) in [
+            (InputKind::Down, 0.2),
+            (InputKind::Move, 0.4),
+            (InputKind::Up, 0.5),
+        ] {
+            input.handle(&pointer(kind, x, 0.5, -1)).await;
+        }
+        assert_eq!(start.elapsed(), MIN_CONTACT);
     }
 
     #[tokio::test]

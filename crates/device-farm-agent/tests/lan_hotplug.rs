@@ -95,6 +95,55 @@ where
 }
 
 #[tokio::test]
+async fn ios_lan_control_prepares_hid_before_first_click_but_preview_does_not() {
+    use device_farm_agent::ios::{IosBackend, IosCall, MockTransport};
+    let (addr, hub) = spawn_farm_server().await;
+    let config = LanConfig::from_server_url(&format!("http://{addr}"), None).unwrap();
+    let mock = MockTransport::new();
+    let backend = IosBackend::new(Arc::new(mock.clone())).await.unwrap();
+    let runtime = LanRuntime::start(config, vec![Arc::new(backend)]).unwrap();
+    wait_until(Duration::from_secs(3), || !hub.list_devices().is_empty()).await;
+    let id = hub.list_devices()[0].id.clone();
+    let (mut preview, _) = connect_async(format!("ws://{addr}/ws/preview?device_id={id}"))
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(3), preview.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(!mock.calls().contains(&IosCall::OpenHid));
+    let (mut viewer, _) = connect_async(format!("ws://{addr}/ws/stream?device_id={id}"))
+        .await
+        .unwrap();
+    wait_until(Duration::from_secs(3), || {
+        mock.calls().contains(&IosCall::OpenHid)
+    })
+    .await;
+    assert!(
+        !mock
+            .calls()
+            .iter()
+            .any(|call| matches!(call, IosCall::Hid(_)))
+    );
+    for kind in [InputKind::Down, InputKind::Up] {
+        viewer
+            .send(Message::Binary(Frame::input(0.5, 0.5, kind).encode()))
+            .await
+            .unwrap();
+    }
+    wait_until(Duration::from_secs(3), || {
+        mock.calls()
+            .iter()
+            .filter(|call| matches!(call, IosCall::Hid(_)))
+            .count()
+            == 2
+    })
+    .await;
+    runtime.shutdown();
+}
+
+#[tokio::test]
 async fn lan_runtime_registers_streams_controls_and_hotplugs_android_and_ios() {
     let (addr, hub) = spawn_farm_server().await;
     let base_url = format!("http://{addr}");

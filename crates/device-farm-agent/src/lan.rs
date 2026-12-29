@@ -310,6 +310,7 @@ async fn run_lan_device_loop(
                         &mut ws,
                         &config,
                         &device_id,
+                        descriptor.platform,
                         backend.start_session(&device_id, &session_id),
                         &mut shutdown_rx,
                     )
@@ -364,12 +365,24 @@ async fn connect_lan_ws(
     Ok(ws)
 }
 
+// The server issues Acquire on the first control viewer, not for passive previews.
+// Retain the keyframe request for every platform, and let iOS prepare input too.
+fn viewer_changed(session: &crate::DeviceSession, platform: Platform, msg: ControlMsg) {
+    if matches!(msg, ControlMsg::Acquire { .. }) {
+        let _ = session.inbound.try_send(Frame::KeyframeReq);
+    }
+    if platform == Platform::Ios {
+        let _ = session.inbound.try_send(Frame::control(msg));
+    }
+}
+
 async fn run_lan_session(
     ws: &mut tokio_tungstenite::WebSocketStream<
         tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
     >,
     config: &LanConfig,
     device_id: &str,
+    platform: Platform,
     mut session: crate::DeviceSession,
     shutdown_rx: &mut oneshot::Receiver<()>,
 ) -> bool {
@@ -424,8 +437,8 @@ async fn run_lan_session(
                                                 return true;
                                             }
                                         }
-                                        ControlMsg::Acquire { .. } => {
-                                            let _ = session.inbound.try_send(Frame::KeyframeReq);
+                                        ControlMsg::Acquire { .. } | ControlMsg::Release { .. } => {
+                                            viewer_changed(&session, platform, msg);
                                         }
                                         ControlMsg::DevSettingRequest { .. }
                                         | ControlMsg::InstallAppRequest { .. }
@@ -473,8 +486,8 @@ async fn run_lan_session(
                                     )
                                     .await;
                                 }
-                                ControlMsg::Acquire { .. } => {
-                                    let _ = session.inbound.try_send(Frame::KeyframeReq);
+                                ControlMsg::Acquire { .. } | ControlMsg::Release { .. } => {
+                                    viewer_changed(&session, platform, msg);
                                 }
                                 _ => {}
                             }

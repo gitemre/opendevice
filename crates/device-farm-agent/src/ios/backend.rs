@@ -5,8 +5,8 @@
 //! metadata from lockdown. Sessions emit `StreamInfo`, app and device logs,
 //! and battery telemetry; app launch/terminate commands are forwarded to the
 //! CoreDevice app service. Pointer, key, and text frames are translated by
-//! [`IosInput`] over a HID session that is opened lazily on the first input
-//! frame (it needs a display media stream running on the device).
+//! [`IosInput`] over a HID session shared with the running display. LAN control
+//! viewers start opening it on acquisition, other callers on first input.
 
 use std::{
     sync::{
@@ -41,7 +41,7 @@ use crate::{
         },
         transport::{
             DdiStatus, IosBattery, IosDeviceEntry, IosDeviceInfo, IosDeviceSource, IosDisplay,
-            IosTransport, UsbmuxdSource,
+            IosHidSession, IosTransport, TransportFuture, UsbmuxdSource,
         },
         video::{
             DEFAULT_BITRATE_BPS, TARGET_FPS, VIDEO_QUEUE_CAPACITY, VideoPipeline, VideoQueue,
@@ -490,16 +490,44 @@ impl Drop for SessionResources {
 ///
 /// HID input needs the session's display media stream (the device drops
 /// events without one), so the channel is opened through the shared
-/// [`IosDisplay`] on the first input frame. After a failure input is disabled
+/// [`IosDisplay`]. After a failed input request, input is disabled
 /// for the rest of the session instead of retrying (and warning) on every
 /// frame.
 #[derive(Default)]
 struct SessionInput {
     hid: Option<IosInput>,
+    opening: Option<TransportFuture<'static, Arc<dyn IosHidSession>>>,
+    control_viewer: bool,
     disabled: bool,
 }
 
 impl SessionInput {
+    fn prepare(&mut self, display: &Arc<dyn IosDisplay>) {
+        if self.disabled || self.hid.is_some() || self.opening.is_some() {
+            return;
+        }
+        let display = display.clone();
+        self.opening = Some(Box::pin(async move { display.open_hid().await }));
+    }
+
+    // Poll the same future across select iterations and early clicks. No detached
+    // task can keep the display lock alive after cancellation or a capture restart.
+    async fn finish_preparing(&mut self, geometry: &ScreenGeometry) {
+        let Some(opening) = self.opening.as_mut() else {
+            return;
+        };
+        let result = opening.await;
+        self.opening = None;
+        match result {
+            Ok(hid) => {
+                self.hid = Some(IosInput::new(hid).with_geometry(geometry.clone()));
+                tracing::info!("iOS control channel prepared");
+            }
+            // A speculative failure must not disable the normal on-demand path.
+            Err(error) => tracing::warn!(%error, "could not prepare iOS control channel"),
+        }
+    }
+
     /// Opens the HID channel through the shared display if needed.
     ///
     /// Returns false (after warning once) when input is unavailable.
@@ -512,6 +540,7 @@ impl SessionInput {
         if self.disabled {
             return false;
         }
+        self.finish_preparing(geometry).await;
         if self.hid.is_some() {
             return true;
         }
@@ -541,6 +570,7 @@ impl SessionInput {
 
     /// Closes the HID session if one was opened.
     async fn close(&mut self) {
+        self.opening = None;
         if let Some(input) = self.hid.take() {
             input.close().await;
         }
@@ -638,6 +668,7 @@ async fn run_session(
                 Wake::OpenDisplay
             } else {
                 tokio::select! {
+                    _ = input.finish_preparing(&geometry), if input.opening.is_some() => continue,
                     _ = tokio::time::sleep_until(retry_at), if display.is_none() => Wake::OpenDisplay,
                     _ = &mut cancel_rx => break,
                     _ = watchdog.tick() => Wake::Watchdog,
@@ -665,7 +696,12 @@ async fn run_session(
                             display = Some(opened.clone());
                             prepared = false;
                             attempt = 0;
-                            input = SessionInput::default();
+                            // A capture restart replaces the HID channel but
+                            // retains the current LAN viewer's lease.
+                            input.disabled = false;
+                            if input.control_viewer {
+                                input.prepare(&opened);
+                            }
                             let (w, h) = geometry.get();
                             if (w == 0 || h == 0)
                                 && let Ok(Ok((width, height))) = tokio::time::timeout(
@@ -1232,6 +1268,16 @@ async fn handle_inbound(
             }
         }
         control @ Frame::ControlFrame(_) => match control.decode_control() {
+            Some(ControlMsg::Acquire { .. }) => {
+                input.control_viewer = true;
+                if let Some(display) = display {
+                    input.prepare(display);
+                }
+            }
+            Some(ControlMsg::Release { .. }) => {
+                input.control_viewer = false;
+                input.opening = None;
+            }
             Some(ControlMsg::ViewerStats(stats)) => {
                 if let Some(tx) = stats_tx {
                     // Capacity one: the newest sample wins and a stale one is

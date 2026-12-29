@@ -91,8 +91,11 @@ const INDIGO_HID_SERVICE: &str = "com.apple.coredevice.hid.indigo";
 const CLIENT_SUPPORTED_FEATURES: u64 = 140;
 /// How long the HID surfaces need to re-authenticate after a stream starts.
 const HID_AUTH_SETTLE: Duration = Duration::from_millis(500);
+/// Only check the service between gestures, never on the move/release path.
+const TOUCH_IDLE: Duration = Duration::from_secs(5);
+const TOUCH_PROBE_TIMEOUT: Duration = Duration::from_millis(750);
 /// Touch report hold for a tap and for one hardware button press.
-const TAP_HOLD: Duration = Duration::from_millis(50);
+pub(super) const TAP_HOLD: Duration = Duration::from_millis(50);
 /// Fixed press duration of a replayed long press.
 const LONG_PRESS_HOLD: Duration = Duration::from_millis(500);
 /// Spacing of the contact samples sent while a long press is held.
@@ -490,6 +493,7 @@ impl UsbmuxdTransport {
         ));
         Ok(Arc::new(UsbmuxdDisplay {
             core: self.core.clone(),
+            media_started: tokio::time::Instant::now(),
             udp,
             units: AsyncMutex::new(units_rx),
             sender_port,
@@ -685,6 +689,7 @@ fn service_port(handshake: &RsdHandshake, name: &str) -> Result<u16, AgentError>
 /// A running CoreDevice display media stream shared by video and HID.
 struct UsbmuxdDisplay {
     core: Arc<CoreDevice>,
+    media_started: tokio::time::Instant,
     udp: Arc<idevice::tcp::handle::UdpSocketHandle>,
     /// HEVC access units depacketized from the RTP stream.
     units: AsyncMutex<mpsc::Receiver<Vec<u8>>>,
@@ -728,7 +733,7 @@ impl IosDisplay for UsbmuxdDisplay {
             if let Some(hid) = &state.hid {
                 return Ok(hid.clone());
             }
-            let (universal, indigo) = {
+            let (mut universal, indigo) = {
                 let mut slot = self.core.rsd.lock().await;
                 let result = self.core.connect_hid_services(&mut slot).await;
                 if result.is_err() {
@@ -738,13 +743,16 @@ impl IosDisplay for UsbmuxdDisplay {
                 }
                 result?
             };
-            // The surfaces re-authenticate asynchronously once the media
-            // stream is running; input sent before that is silently dropped.
-            tokio::time::sleep(HID_AUTH_SETTLE).await;
+            // Registration is observable, authentication is not. Keep the
+            // grace period relative to media start, not the first mouse-down.
+            tokio::time::sleep_until(self.media_started + HID_AUTH_SETTLE).await;
+            check_touchscreen(&mut universal).await?;
             let hid: Arc<dyn IosHidSession> = Arc::new(UsbmuxdHidSession {
                 state: AsyncMutex::new(HidState {
+                    core: self.core.clone(),
                     universal,
                     indigo,
+                    last_release: Some(tokio::time::Instant::now()),
                     keyboard: None,
                 }),
             });
@@ -1027,8 +1035,11 @@ struct UsbmuxdHidSession {
 }
 
 struct HidState {
+    core: Arc<CoreDevice>,
     universal: UniversalClient,
     indigo: IndigoClient,
+    /// None while a finger is down. Never interrupt a drag to probe the service.
+    last_release: Option<tokio::time::Instant>,
     /// Virtual keyboard, created on the first key event.
     keyboard: Option<MainKeyboardService>,
 }
@@ -1042,8 +1053,67 @@ fn lerp(a: u16, b: u16, t: f64) -> u16 {
     (f64::from(a) + (f64::from(b) - f64::from(a)) * t).round() as u16
 }
 
+/// A read-only round trip. A successful report write alone does not mean
+/// that the phone has registered its touch surface yet.
+async fn check_touchscreen(client: &mut UniversalClient) -> Result<(), AgentError> {
+    wait_for_touchscreen(client, |client| {
+        Box::pin(async move {
+            let surfaces = client
+                .list_connected_services()
+                .await
+                .map_err(|error| hid_failed("query iOS HID services", error))?;
+            Ok(surfaces
+                .iter()
+                .any(|s| s.service_id == idevice::core_device::DIGITIZER_SURFACE_MAIN_TOUCHSCREEN))
+        })
+    })
+    .await
+}
+
+async fn wait_for_touchscreen<T>(
+    state: &mut T,
+    registered: impl Fn(&mut T) -> TransportFuture<'_, bool>,
+) -> Result<(), AgentError> {
+    let probe = async {
+        while !registered(state).await? {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        Ok(())
+    };
+    tokio::time::timeout(TOUCH_PROBE_TIMEOUT, probe)
+        .await
+        .map_err(|_| AgentError::Internal("iOS touchscreen registration timed out".into()))?
+}
+
+fn needs_touch_probe(last_release: &mut Option<tokio::time::Instant>) -> bool {
+    last_release
+        .take()
+        .is_some_and(|at| at.elapsed() >= TOUCH_IDLE)
+}
+
 impl HidState {
     async fn contact(&mut self, x: u16, y: u16) -> Result<(), AgentError> {
+        if needs_touch_probe(&mut self.last_release) {
+            let start = Instant::now();
+            if let Err(error) = check_touchscreen(&mut self.universal).await {
+                // No input has been written yet. Never repeat an ambiguous touch
+                // or replace a channel owning a registered virtual keyboard.
+                if self.keyboard.is_some() {
+                    return Err(error);
+                }
+                tracing::warn!(%error, "refreshing idle iOS HID services before contact");
+                let mut slot = self.core.rsd.lock().await;
+                let (mut universal, indigo) = self.core.connect_hid_services(&mut slot).await?;
+                drop(slot);
+                check_touchscreen(&mut universal).await?;
+                self.universal = universal;
+                self.indigo = indigo;
+            }
+            tracing::debug!(
+                probe_ms = start.elapsed().as_millis(),
+                "idle iOS touchscreen ready"
+            );
+        }
         self.universal
             .send_touchscreen(idevice::core_device::TOUCHSCREEN_STATE_CONTACT, x, y, None)
             .await
@@ -1054,7 +1124,9 @@ impl HidState {
         self.universal
             .send_touchscreen(idevice::core_device::TOUCHSCREEN_STATE_RELEASE, x, y, None)
             .await
-            .map_err(|error| hid_failed("send the touch release", error))
+            .map_err(|error| hid_failed("send the touch release", error))?;
+        self.last_release = Some(tokio::time::Instant::now());
+        Ok(())
     }
 
     async fn tap(&mut self, x: u16, y: u16) -> Result<(), AgentError> {
@@ -2086,6 +2158,36 @@ impl IosHidSession for MockHidSession {
 mod tests {
     use super::*;
     use idevice::core_device::ExecutableUrl;
+
+    #[tokio::test(start_paused = true)]
+    async fn idle_probe_runs_before_contact_and_never_during_a_drag() {
+        let mut released = Some(tokio::time::Instant::now());
+        assert!(!needs_touch_probe(&mut released));
+        released = Some(tokio::time::Instant::now());
+        tokio::time::advance(TOUCH_IDLE).await;
+        assert!(needs_touch_probe(&mut released));
+        tokio::time::advance(TOUCH_IDLE).await;
+        assert!(!needs_touch_probe(&mut released));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn touchscreen_probe_waits_for_registration_but_is_bounded() {
+        let mut checks = 0;
+        wait_for_touchscreen(&mut checks, |n| {
+            *n += 1;
+            Box::pin(std::future::ready(Ok(*n == 3)))
+        })
+        .await
+        .unwrap();
+        assert_eq!(checks, 3);
+        let start = tokio::time::Instant::now();
+        assert!(
+            wait_for_touchscreen(&mut (), |_| Box::pin(std::future::ready(Ok(false))))
+                .await
+                .is_err()
+        );
+        assert_eq!(start.elapsed(), TOUCH_PROBE_TIMEOUT);
+    }
 
     #[tokio::test(start_paused = true)]
     async fn display_discovery_bounds_ddi_probe_and_skips_it_when_video_is_available() {

@@ -526,6 +526,50 @@ fn key(usage: u8, down: bool) -> HidRequest {
 }
 
 #[tokio::test]
+async fn control_acquire_prepares_hid_without_injecting_a_touch() {
+    let mock = MockTransport::new();
+    let backend = IosBackend::new(Arc::new(mock.clone())).await.unwrap();
+    let mut session = backend.start_session("dev", "sess");
+    next_frame(&mut session.outbound).await;
+    assert!(!mock.calls().contains(&IosCall::OpenHid));
+    let acquire = Frame::control(device_farm_protocol::ControlMsg::Acquire {
+        session_id: "sess".into(),
+    });
+    session.inbound.send(acquire.clone()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while !mock.calls().contains(&IosCall::OpenHid) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("HID should open before the first press");
+    assert!(hid_requests(&mock).is_empty());
+    session.inbound.send(acquire).await.unwrap();
+    for kind in [InputKind::Down, InputKind::Up] {
+        session
+            .inbound
+            .send(pointer(kind, 0.5, 0.5, -1))
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        wait_hid(&mock, &mut session.outbound, 2).await,
+        vec![
+            HidRequest::Contact { x: 32768, y: 32768 },
+            HidRequest::Release { x: 32768, y: 32768 },
+        ]
+    );
+    assert_eq!(
+        mock.calls()
+            .iter()
+            .filter(|c| **c == IosCall::OpenHid)
+            .count(),
+        1
+    );
+    session.cancel.send(()).unwrap();
+}
+
+#[tokio::test]
 async fn tap_input_sends_one_hid_tap() {
     let mock = MockTransport::new();
     let backend = IosBackend::new(Arc::new(mock.clone()))
